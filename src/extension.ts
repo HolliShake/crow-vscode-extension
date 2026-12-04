@@ -100,7 +100,13 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         provideCompletionItems(document, position) {
           const state = getState(document);
           if (!state) return [];
-          return completionsAt(state, document, position);
+          return completionsAt(
+            state,
+            document,
+            position,
+            document.uri.fsPath,
+            compilerRoot,
+          );
         },
       },
       '.',

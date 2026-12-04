@@ -12,6 +12,7 @@ import { CrowPos } from './ast';
 import { PRIMITIVE_DOCS } from './builtins';
 import { buildFnSignature } from './hover';
 import { Token } from './lexer';
+import { importedModuleAnalysis } from './importedModules';
 import { DocState } from './store';
 import { typeToString } from './types';
 import { containsPos } from './analyzer';
@@ -138,6 +139,8 @@ export function completionsAt(
   state: DocState,
   document: vscode.TextDocument,
   position: vscode.Position,
+  documentPath?: string,
+  compilerRoot?: string,
 ): vscode.CompletionItem[] {
   const analysis = state.analysis;
   const line = position.line;
@@ -156,17 +159,17 @@ export function completionsAt(
 
   // -- member access after `.` ---------------------------------------------
   if (token.type === 'sym' && token.value === '.') {
-    return memberCompletions(analysis, tokens, idx, pos, model);
-  }
-  // cursor sits right after the dot (e.g. `p.|;` at a token boundary)
-  if (prev && prev.type === 'sym' && prev.value === '.') {
-    return memberCompletions(analysis, tokens, idx - 1, pos, model);
+    return memberCompletions(analysis, tokens, idx, pos, model, documentPath, compilerRoot);
   }
   // typing `a.f<cursor>` — token is an idn right after a dot
   if (token.type === 'idn' && prevSignificantToken(tokens, idx)?.value === '.') {
-    const memberItems = memberCompletions(analysis, tokens, idx - 1, pos, model);
+    const memberItems = memberCompletions(analysis, tokens, idx - 1, pos, model, documentPath, compilerRoot);
     const prefix = token.value;
     return memberItems.filter((item) => item.label.toString().startsWith(prefix));
+  }
+  // cursor sits right after the dot (e.g. `p.|;` at a token boundary)
+  if (prev && prev.type === 'sym' && prev.value === '.') {
+    return memberCompletions(analysis, tokens, idx - 1, pos, model, documentPath, compilerRoot);
   }
 
   // -- type position: after `:` `*` `<` `[` or `new` ------------------------
@@ -284,6 +287,8 @@ function memberCompletions(
   dotIdx: number,
   pos: CrowPos,
   model: ReturnType<typeof fnModelAt>,
+  documentPath?: string,
+  compilerRoot?: string,
 ): vscode.CompletionItem[] {
   // Collect the chain before the dot: idn (. idn)*
   const segments: string[] = [];
@@ -307,8 +312,36 @@ function memberCompletions(
   if (segments.length === 0) return [];
 
   const root = resolveSymbol(analysis, segments[0], model, pos);
-  if (!root) return [];
-  return memberItemsOf(analysis, root, segments.slice(1));
+  if (root) return memberItemsOf(analysis, root, segments.slice(1));
+
+  const moduleAnalysis = importedModuleAnalysis(
+    analysis,
+    segments[0],
+    documentPath,
+    compilerRoot,
+  );
+  if (!moduleAnalysis) return [];
+  if (segments.length === 1) {
+    const items: vscode.CompletionItem[] = [];
+    for (const fn of moduleAnalysis.functions.values()) {
+      if (fn.isPublic) items.push(fnCompletion(fn));
+    }
+    for (const variable of moduleAnalysis.globals.values()) {
+      if (variable.isPublic) items.push(varCompletion(variable, false));
+    }
+    for (const struct of moduleAnalysis.structs.values()) {
+      if (struct.isPublic) items.push(structCompletion(struct));
+    }
+    for (const union of moduleAnalysis.unions.values()) {
+      if (union.isPublic) items.push(structCompletion(union));
+    }
+    return items;
+  }
+
+  const importedRoot = resolveSymbol(moduleAnalysis, segments[1], undefined, pos);
+  return importedRoot
+    ? memberItemsOf(moduleAnalysis, importedRoot, segments.slice(2))
+    : [];
 }
 
 function memberItemsOf(
