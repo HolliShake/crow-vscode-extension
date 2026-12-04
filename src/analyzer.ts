@@ -13,6 +13,7 @@ import {
   integerLiteralType, isAsciiCharLiteral, parseIntLiteral, primitiveFromName, sameType,
   typeFromNode, typeToString,
 } from './types';
+import { BUILTIN_FUNCTIONS } from './builtins';
 
 export interface ParamInfo {
   name: string;
@@ -259,7 +260,8 @@ export function analyze(
   }
 
   function checkCallExpr(call: Extract<Expr, { expr: 'call' }>, model: FnModel | undefined): void {
-    const fnInfo = resolveCallee(call.callee, model, call.start);
+    const fnInfo = resolveCallee(call.callee, model, call.start) ??
+      resolveBuiltinCall(call.callee, model, call.start);
     for (const arg of call.args) walkExprChecks(arg, model);
     if (!fnInfo) return;
 
@@ -287,6 +289,25 @@ export function analyze(
         }
       }
     }
+  }
+
+  function resolveBuiltinCall(
+    callee: Expr,
+    model: FnModel | undefined,
+    pos: CrowPos,
+  ): Pick<FnInfo, 'name' | 'params' | 'ret' | 'variadic'> | undefined {
+    if (callee.expr !== 'ident' || analysis.functions.has(callee.name)) return undefined;
+    if (resolveVar(callee.name, model, pos)) return undefined;
+    const builtin = BUILTIN_FUNCTIONS[callee.name as keyof typeof BUILTIN_FUNCTIONS];
+    if (!builtin) return undefined;
+    const toType = (name: string): CrowType =>
+      name === 'Error' ? { category: 'named', name } : primitiveFromName(name);
+    return {
+      name: callee.name,
+      params: builtin.params.map((param) => ({ name: param.name, type: toType(param.type) })),
+      ret: toType(builtin.returnType),
+      variadic: false,
+    };
   }
 
   function checkStructLiteralExpr(
@@ -321,13 +342,6 @@ export function analyze(
           field.name.end,
         );
       } else {
-        if (!fieldInfo.isPublic) {
-          typeError(
-            `private field '${field.name.value}' is only accessible through 'self' inside a method of '${structInfo.name}'`,
-            field.name.start,
-            field.name.end,
-          );
-        }
         const expected = specializeType(fieldInfo.type, genericTypes);
         const actual = inferExpr(field.value, model, field.value.start);
         const error = checkAssignability(expected, actual);
@@ -707,7 +721,13 @@ export function analyze(
           if (stmt.value) {
             walkExprChecks(stmt.value, model);
             const actual = inferExpr(stmt.value, model, stmt.value.start);
-            const err = checkAssignability(fnInfo.ret, actual, { allowResultWrap: true });
+            const errorResultWrap =
+              fnInfo.ret.category === 'result' &&
+              actual.category === 'named' &&
+              actual.name === 'Error';
+            const err = errorResultWrap
+              ? null
+              : checkAssignability(fnInfo.ret, actual, { allowResultWrap: true });
             if (err) {
               typeError(err.replace("cannot assign '", "cannot return '"), stmt.value.start, stmt.value.end);
             }
@@ -920,7 +940,9 @@ export function analyze(
       }
       case 'call': {
         const fnInfo = resolveCallee(expr.callee, model, pos);
+        const builtin = fnInfo ? undefined : resolveBuiltinCall(expr.callee, model, pos);
         if (fnInfo) return fnInfo.ret;
+        if (builtin) return builtin.ret;
         return UNKNOWN;
       }
       case 'binary': {

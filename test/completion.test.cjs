@@ -46,7 +46,7 @@ Module._load = function (request, parent, isMain) {
 const { completionsAt } = require('../out/completion');
 Module._load = originalLoad;
 
-function fieldCompletions(source) {
+function completions(source) {
   const cursorOffset = source.indexOf('|');
   assert.notEqual(cursorOffset, -1, 'source should contain a cursor marker');
   const text = source.slice(0, cursorOffset) + source.slice(cursorOffset + 1);
@@ -62,9 +62,24 @@ function fieldCompletions(source) {
     {},
     200,
   );
-  return completionsAt({ analysis }, {}, position)
+  return completionsAt({ analysis }, {}, position);
+}
+
+function fieldCompletions(source) {
+  return completions(source)
     .filter((item) => item.kind === completionItemKinds.Field);
 }
+
+test('intrinsic functions are completed with their signatures', () => {
+  const items = completions(`fn main(): i32 {
+    pan|
+    return 0;
+}
+`);
+  const panic = items.find((item) => item.label === 'panic');
+  assert.equal(panic.kind, completionItemKinds.Function);
+  assert.equal(panic.detail, 'fn panic(error: Error): void');
+});
 
 test('struct literal field completions include public and private fields with visibility', () => {
   const fields = fieldCompletions(`struct Item {

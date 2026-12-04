@@ -2,8 +2,9 @@
 // highlighted) while typing arguments inside a call.
 
 import * as vscode from 'vscode';
-import { Analysis, containsPos } from './analyzer';
+import { Analysis, containsPos, fnModelAt, resolveSymbol } from './analyzer';
 import { CrowPos } from './ast';
+import { BUILTIN_FUNCTIONS } from './builtins';
 import { buildFnSignature } from './hover';
 import { Token } from './lexer';
 import { DocState } from './store';
@@ -54,7 +55,16 @@ export function signatureHelpAt(
     line,
     column,
   });
-  if (!fn) return undefined;
+  const calleeName = calleeSegments[0];
+  const cursorPos = { line, column };
+  const symbol = calleeSegments.length === 1
+    ? resolveSymbol(analysis, calleeName, fnModelAt(analysis, cursorPos), cursorPos)
+    : undefined;
+  const builtin =
+    calleeSegments.length === 1 && !symbol
+      ? BUILTIN_FUNCTIONS[calleeName as keyof typeof BUILTIN_FUNCTIONS]
+      : undefined;
+  if (!fn && !builtin) return undefined;
 
   // Count top-level commas between `(` and the cursor for the active parameter.
   let active = 0;
@@ -75,11 +85,19 @@ export function signatureHelpAt(
     }
   }
 
-  const signature = new vscode.SignatureInformation(buildFnSignature(fn));
-  signature.parameters = fn.params.map((p) =>
+  const parameters = fn?.params ?? builtin?.params.map((param) => ({
+    name: param.name,
+    type: { category: param.type === 'Error' ? 'named' as const : 'str' as const, name: param.type },
+  })) ?? [];
+  const signature = new vscode.SignatureInformation(
+    fn
+      ? buildFnSignature(fn)
+      : `fn ${calleeSegments[0]}(${parameters.map((param) => `${param.name}: ${typeToString(param.type)}`).join(', ')}): ${builtin?.returnType}`,
+  );
+  signature.parameters = parameters.map((p) =>
     new vscode.ParameterInformation(`${p.name}: ${typeToString(p.type)}`),
   );
-  if (fn.variadic) {
+  if (fn?.variadic) {
     signature.parameters.push(new vscode.ParameterInformation('...'));
   }
 

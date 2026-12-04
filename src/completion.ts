@@ -10,7 +10,7 @@ import {
   VarInfo, visibleLocals,
 } from './analyzer';
 import { CrowPos } from './ast';
-import { PRIMITIVE_DOCS } from './builtins';
+import { BUILTIN_FUNCTIONS, PRIMITIVE_DOCS } from './builtins';
 import { buildFnSignature } from './hover';
 import { KEYWORD, Token } from './lexer';
 import { importedModuleAnalysis } from './importedModules';
@@ -276,6 +276,19 @@ export function completionsAt(
     for (const [, g] of analysis.globals) {
       items.push(varCompletion(g, false));
     }
+  }
+  for (const [name, builtin] of Object.entries(BUILTIN_FUNCTIONS)) {
+    if (analysis.functions.has(name)) continue;
+    if (analysis.globals.has(name)) continue;
+    if (model && visibleLocals(model, pos).some((local) => local.name === name)) continue;
+    const item = new vscode.CompletionItem(name, vscode.CompletionItemKind.Function);
+    item.detail = `fn ${name}(${builtin.params.map((param) => `${param.name}: ${param.type}`).join(', ')}): ${builtin.returnType}`;
+    item.documentation = new vscode.MarkdownString(builtin.summary);
+    item.insertText = new vscode.SnippetString(
+      `${name}(${builtin.params.map((param, index) => `\${${index + 1}:${param.name}}`).join(', ')})`,
+    );
+    item.sortText = `1_${name}`;
+    items.push(item);
   }
   for (const [, s] of analysis.structs) items.push(structCompletion(s));
   for (const [, u] of analysis.unions) items.push(structCompletion(u));

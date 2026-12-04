@@ -5,6 +5,19 @@ export interface BuiltinDoc {
   summary: string;
 }
 
+export const BUILTIN_FUNCTIONS = {
+  error: {
+    params: [{ name: 'message', type: 'str' }],
+    returnType: 'Error',
+    summary: 'Creates an Error value from a message.',
+  },
+  panic: {
+    params: [{ name: 'error', type: 'Error' }],
+    returnType: 'void',
+    summary: 'Stops the program with an Error value.',
+  },
+} as const;
+
 export const PRIMITIVE_DOCS: Record<string, BuiltinDoc> = {
   i8: { signature: 'i8', summary: 'Signed 8-bit integer. Range: -128 to 127.' },
   i16: { signature: 'i16', summary: 'Signed 16-bit integer. Range: -32,768 to 32,767.' },

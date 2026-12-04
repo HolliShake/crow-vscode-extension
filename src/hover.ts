@@ -7,7 +7,7 @@ import {
   Analysis, FnInfo, containsPos, fnModelAt, resolveSymbol, StructInfo, structOfType, VarInfo,
 } from './analyzer';
 import { CrowPos, TypeNode } from './ast';
-import { KEYWORD_DOCS, PRIMITIVE_DOCS } from './builtins';
+import { BUILTIN_FUNCTIONS, KEYWORD_DOCS, PRIMITIVE_DOCS } from './builtins';
 import { importedModuleAnalysis } from './importedModules';
 import { DocState } from './store';
 import { typeToString } from './types';
@@ -247,7 +247,18 @@ export function hoverAt(
   }
 
   const resolved = resolveSymbol(analysis, segments[0], model, pos);
-  if (!resolved) return undefined;
+  if (!resolved) {
+    const builtin = BUILTIN_FUNCTIONS[segments[0] as keyof typeof BUILTIN_FUNCTIONS];
+    if (!builtin || segments.length !== 1 || analysis.functions.has(segments[0])) {
+      return undefined;
+    }
+    const md = new vscode.MarkdownString();
+    md.appendMarkdown('```crow\n');
+    md.appendMarkdown(`fn ${segments[0]}(${builtin.params.map((param) => `${param.name}: ${param.type}`).join(', ')}): ${builtin.returnType}`);
+    md.appendMarkdown('\n```\n\n');
+    md.appendMarkdown(builtin.summary);
+    return new vscode.Hover(md, toRange(pos));
+  }
   switch (resolved.kind) {
     case 'var':
       return new vscode.Hover(varMarkdown(resolved.info), toRange(pos));
