@@ -3,14 +3,19 @@
 // primitive types and keywords.
 
 import * as vscode from 'vscode';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import {
-  Analysis, FnInfo, containsPos, fnModelAt, resolveSymbol, StructInfo, VarInfo,
+  Analysis, FnInfo, analyze, containsPos, fnModelAt, resolveSymbol, StructInfo, VarInfo,
 } from './analyzer';
-import { CrowPos, TypeNode } from './ast';
+import { CrowPos, ImportDecl, TypeNode } from './ast';
 import { KEYWORD_DOCS, PRIMITIVE_DOCS } from './builtins';
+import { parseCrow } from './parser';
 import { DocState } from './store';
 import { CrowType, typeToString } from './types';
 import { Token } from './lexer';
+
+const importedModuleCache = new Map<string, { modifiedAt: number; analysis: Analysis }>();
 
 export function buildFnSignature(fn: FnInfo): string {
   const parts: string[] = [];
@@ -167,6 +172,8 @@ function identChainBefore(tokens: Token[], atIndex: number): string[] {
 export function hoverAt(
   state: DocState,
   pos: CrowPos,
+  documentPath?: string,
+  compilerRoot?: string,
 ): vscode.Hover | undefined {
   const analysis: Analysis = state.analysis;
   const idx = tokenAt(analysis.tokens, pos.line, pos.column);
@@ -199,6 +206,14 @@ export function hoverAt(
 
   // multi-segment: resolve root, then walk fields/methods
   if (segments.length >= 2) {
+    const importedFn = resolveImportedFunction(
+      analysis,
+      segments,
+      documentPath,
+      compilerRoot,
+    );
+    if (importedFn) return new vscode.Hover(fnMarkdown(importedFn), toRange(pos));
+
     const resolved = resolveSymbol(analysis, segments[0], model, pos);
     if (resolved && resolved.kind === 'var') {
       let struct = structOfVar(analysis, resolved.info);
@@ -248,6 +263,81 @@ export function hoverAt(
   }
 }
 
+function resolveImportedFunction(
+  analysis: Analysis,
+  segments: string[],
+  documentPath?: string,
+  compilerRoot?: string,
+): FnInfo | undefined {
+  if (!documentPath || !compilerRoot || segments.length !== 2) return undefined;
+
+  const importDecl = analysis.program.decls.find(
+    (decl): decl is ImportDecl =>
+      'decl' in decl &&
+      decl.decl === 'import' &&
+      (decl.alias?.value ?? defaultModuleAlias(decodeString(decl.module.value))) === segments[0],
+  );
+  if (!importDecl) return undefined;
+
+  const spec = decodeString(importDecl.module.value);
+  const modulePath = resolveModulePath(spec, documentPath, compilerRoot);
+  if (!fs.existsSync(modulePath)) return undefined;
+
+  const modifiedAt = fs.statSync(modulePath).mtimeMs;
+  let moduleAnalysis = importedModuleCache.get(modulePath)?.analysis;
+  if (importedModuleCache.get(modulePath)?.modifiedAt !== modifiedAt) {
+    const parsed = parseCrow(fs.readFileSync(modulePath, 'utf8'));
+    moduleAnalysis = analyze(
+      parsed.program,
+      parsed.diagnostics,
+      parsed.comments,
+      parsed.tokens,
+      analysis.settings,
+      200,
+    );
+    importedModuleCache.set(modulePath, { modifiedAt, analysis: moduleAnalysis });
+  }
+
+  const fn = moduleAnalysis?.functions.get(segments[1]);
+  return fn?.isPublic ? fn : undefined;
+}
+
+function decodeString(value: string): string {
+  return value.replace(/\\(u.{4}|U.{8}|.)/g, (_match, escaped: string) => {
+    if (escaped[0] === 'u' || escaped[0] === 'U') {
+      return String.fromCodePoint(parseInt(escaped.slice(1), 16));
+    }
+    return ({
+      n: '\n',
+      t: '\t',
+      r: '\r',
+      v: '\v',
+      f: '\f',
+      '0': '\0',
+      '\\': '\\',
+      "'": "'",
+      '"': '"',
+    } as Record<string, string>)[escaped] ?? escaped;
+  });
+}
+
+function defaultModuleAlias(spec: string): string {
+  return spec.split(/[/:]/).pop() ?? spec;
+}
+
+function resolveModulePath(spec: string, documentPath: string, compilerRoot: string): string {
+  let resolved: string;
+  if (spec.includes(':')) {
+    const [prefix, remainder] = spec.split(':', 2);
+    const prefixParts = prefix.replace(/\./g, '/').split('/').filter(Boolean);
+    const remainderParts = remainder.split('/').filter(Boolean);
+    resolved = path.join(compilerRoot, ...prefixParts, ...remainderParts);
+  } else {
+    resolved = path.resolve(path.dirname(documentPath), spec);
+  }
+  return path.extname(resolved).toLowerCase() === '.rv' ? resolved : `${resolved}.rv`;
+}
+
 function toRange(pos: CrowPos): vscode.Range {
   return new vscode.Range(pos.line, pos.column, pos.line + 1, 0);
 }
@@ -276,7 +366,7 @@ export function createHoverProvider(getState: (doc: vscode.TextDocument) => DocS
   return {
     provideHover(document: vscode.TextDocument, position: vscode.Position): vscode.Hover | undefined {
       const state = getState(document);
-      return hoverAt(state, { line: position.line, column: position.character });
+      return hoverAt(state, { line: position.line, column: position.character }, document.uri.fsPath);
     },
   };
 }

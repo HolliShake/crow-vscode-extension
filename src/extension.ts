@@ -41,12 +41,14 @@ function findCompilerRoot(context: vscode.ExtensionContext): string {
   );
 }
 
-async function startLanguageClient(context: vscode.ExtensionContext): Promise<void> {
+async function startLanguageClient(
+  context: vscode.ExtensionContext,
+  compilerRoot: string,
+): Promise<void> {
   const config = vscode.workspace.getConfiguration('crow');
   const configuredPython = config.get<string>('lsp.pythonPath', '').trim();
   const command =
     configuredPython || (process.platform === 'win32' ? 'python' : 'python3');
-  const compilerRoot = findCompilerRoot(context);
   const serverOptions: ServerOptions = {
     command,
     args: ['-m', 'compiler.lsp'],
@@ -66,8 +68,10 @@ async function startLanguageClient(context: vscode.ExtensionContext): Promise<vo
 }
 
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
+  let compilerRoot: string | undefined;
   try {
-    await startLanguageClient(context);
+    compilerRoot = findCompilerRoot(context);
+    await startLanguageClient(context, compilerRoot);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     void vscode.window.showErrorMessage(`CROWC language server failed to start: ${message}`);
@@ -105,7 +109,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       provideHover(document, position) {
         const state = getState(document);
         if (!state) return undefined;
-        return hoverAt(state, asPos(position));
+        return hoverAt(state, asPos(position), document.uri.fsPath, compilerRoot);
       },
     }),
     vscode.languages.registerSignatureHelpProvider(

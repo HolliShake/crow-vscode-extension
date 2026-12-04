@@ -1,18 +1,16 @@
 # Crow Language Support for VS Code
 
+![Crow logo](crow.png)
+
 Language support for the [Crow](https://crow-lang.dev) programming language (the `crowc` compiler). Syntax diagnostics come from the compiler's Python LSP; TypeScript editor tooling supplies completions, hover, inlay hints, and semantic type diagnostics.
 
 ## Features
 
-1. **Inline suggestions** — inlay parameter-name hints at call sites:
+1. **Code completion** — context-aware suggestions, including keywords, snippets, scope symbols, and struct fields/methods after `.`. Press `Ctrl+Space` to invoke suggestions manually.
+2. **Parameter-name hints** — inlay hints at call sites:
    ```crow
    add(a: 1, b: 2)   // `a:` and `b:` shown inline
    ```
-2. **Auto completion** — context-aware:
-   - keywords & snippets at top level vs. inside function bodies
-   - scope symbols: locals, parameters, globals, functions, structs
-   - struct fields & methods after `.`
-   - builtin types after `:`, `*`, `<`, `[` and after `new`
 3. **Type hints** — inlay hints show the compiler-selected literal type when it differs from the declared type (`var x: f64 = 10` shows `: i32` on the `10`; large integers use `i64` or `u64`), and hover always shows declared types.
 4. **Datatype mismatch detection** — flags assignments and call arguments whose types clearly clash (e.g. `var x: i32 = "text"`), using crowc-style error messages. Cast expressions (`expr as Type`) are validated against the compiler's `can_cast` matrix: arithmetic ↔ arithmetic, pointer ↔ pointer, pointer ↔ integral — anything else (e.g. `f as Point`) reports `invalid cast from ... to ...`. The compatibility rules are a faithful port of the compiler's `typing.py`:
    - integers: signed→unsigned is rejected, and any assignment that would truncate magnitude bits is rejected (`i64` → `i32` errors, `i32` → `i64` is fine, `u8` → `i8` errors);
@@ -60,7 +58,7 @@ Open any `.rv` file. The extension activates automatically.
 | Trigger | Result |
 | --- | --- |
 | Hover a name | Signature, type and doc-comment popup |
-| Type `.` | Fields/methods of the expression's struct type |
+| Type `.` or press `Ctrl+Space` | Context-aware completion suggestions, including fields/methods after member access |
 | Type `:` after a name | Builtin types + your structs/unions |
 | Type `(` in a call | Signature help with active parameter |
 | Type any identifier | Keywords, snippets, and in-scope symbols |
