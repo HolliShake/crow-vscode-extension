@@ -149,7 +149,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
           );
         },
       },
-      '.',
+      '.', '{', ',',
     ),
     vscode.languages.registerHoverProvider({ language: 'crow' }, {
       provideHover(document, position) {

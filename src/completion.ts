@@ -203,6 +203,15 @@ export function completionsAt(
     return memberCompletions(analysis, tokens, idx - 1, pos, model, documentPath, compilerRoot);
   }
 
+  const literalItems = structLiteralFieldCompletions(
+    analysis,
+    tokens,
+    pos,
+    documentPath,
+    compilerRoot,
+  );
+  if (literalItems !== undefined) return literalItems;
+
   // -- type position: after `:` `*` `<` `[` or `new` ------------------------
   // The context token is the token the cursor stands after.
   const contextToken =
@@ -272,6 +281,147 @@ export function completionsAt(
   for (const [, u] of analysis.unions) items.push(structCompletion(u));
 
   return items;
+}
+
+function structLiteralFieldCompletions(
+  analysis: Analysis,
+  tokens: Token[],
+  pos: CrowPos,
+  documentPath?: string,
+  compilerRoot?: string,
+): vscode.CompletionItem[] | undefined {
+  const openIndex = openStructLiteralBrace(tokens, pos);
+  if (openIndex === undefined) return undefined;
+
+  const typePath = structLiteralTypePath(tokens, openIndex);
+  if (!typePath) return undefined;
+
+  let owner = analysis;
+  let structName = typePath[typePath.length - 1];
+  if (typePath.length > 1) {
+    const imported = importedModuleAnalysis(
+      analysis,
+      typePath[0],
+      documentPath,
+      compilerRoot,
+    );
+    if (!imported) return undefined;
+    owner = imported;
+  }
+  const struct = owner.structs.get(structName) ?? owner.unions.get(structName);
+  if (!struct || (owner !== analysis && !struct.isPublic)) return undefined;
+
+  const fieldPosition = literalFieldPosition(tokens, openIndex, pos);
+  if (!fieldPosition) return undefined;
+
+  return struct.fields
+    .filter((field) => !fieldPosition.used.has(field.name) && field.name.startsWith(fieldPosition.prefix))
+    .map((field) => {
+      const item = new vscode.CompletionItem(field.name, vscode.CompletionItemKind.Field);
+      item.detail = `${field.isPublic ? 'public' : 'private'} field: ${struct.name}.${field.name}: ${typeToString(field.type)}`;
+      item.sortText = `1_${field.name}`;
+      return item;
+    });
+}
+
+function openStructLiteralBrace(tokens: Token[], pos: CrowPos): number | undefined {
+  const braces: number[] = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i];
+    if (token.type === 'eof' || !tokenEndsBeforeOrAt(token, pos)) break;
+    if (token.type !== 'sym') continue;
+    if (token.value === '{') braces.push(i);
+    else if (token.value === '}') braces.pop();
+  }
+  const openIndex = braces[braces.length - 1];
+  if (openIndex === undefined) return undefined;
+  return structLiteralTypePath(tokens, openIndex) ? openIndex : undefined;
+}
+
+function tokenEndsBeforeOrAt(token: Token, pos: CrowPos): boolean {
+  return token.end.line < pos.line ||
+    (token.end.line === pos.line && token.end.column <= pos.column);
+}
+
+function structLiteralTypePath(tokens: Token[], openIndex: number): string[] | undefined {
+  let i = openIndex - 1;
+  if (tokens[i]?.value === '>') {
+    let depth = 1;
+    i -= 1;
+    while (i >= 0 && depth > 0) {
+      if (tokens[i].value === '>') depth += 1;
+      else if (tokens[i].value === '<') depth -= 1;
+      i -= 1;
+    }
+    if (depth !== 0) return undefined;
+  }
+
+  if (tokens[i]?.type !== 'idn') return undefined;
+  const path = [tokens[i].value];
+  i -= 1;
+  while (i >= 1 && tokens[i].value === '.' && tokens[i - 1].type === 'idn') {
+    path.unshift(tokens[i - 1].value);
+    i -= 2;
+  }
+  return path;
+}
+
+function literalFieldPosition(
+  tokens: Token[],
+  openIndex: number,
+  pos: CrowPos,
+): { prefix: string; used: Set<string> } | undefined {
+  const used = new Set<string>();
+  let segment: Token[] = [];
+  let parenDepth = 0;
+  let bracketDepth = 0;
+  let braceDepth = 0;
+
+  for (let i = openIndex + 1; i < tokens.length; i++) {
+    const token = tokens[i];
+    if (token.type === 'eof' || !tokenStartsBefore(token, pos)) break;
+
+    if (
+      token.type === 'sym' &&
+      token.value === ',' &&
+      parenDepth === 0 &&
+      bracketDepth === 0 &&
+      braceDepth === 0
+    ) {
+      recordInitializedField(segment, used);
+      segment = [];
+      continue;
+    }
+
+    segment.push(token);
+    if (token.type !== 'sym') continue;
+    if (token.value === '(') parenDepth += 1;
+    else if (token.value === ')' && parenDepth > 0) parenDepth -= 1;
+    else if (token.value === '[') bracketDepth += 1;
+    else if (token.value === ']' && bracketDepth > 0) bracketDepth -= 1;
+    else if (token.value === '{') braceDepth += 1;
+    else if (token.value === '}' && braceDepth > 0) braceDepth -= 1;
+  }
+
+  if (segment.length === 0) return { prefix: '', used };
+  if (segment.length !== 1 || segment[0].type !== 'idn') return undefined;
+
+  const name = segment[0];
+  const prefixLength = name.start.line === pos.line
+    ? Math.max(0, Math.min(name.value.length, pos.column - name.start.column))
+    : name.value.length;
+  return { prefix: name.value.slice(0, prefixLength), used };
+}
+
+function tokenStartsBefore(token: Token, pos: CrowPos): boolean {
+  return token.start.line < pos.line ||
+    (token.start.line === pos.line && token.start.column < pos.column);
+}
+
+function recordInitializedField(segment: Token[], used: Set<string>): void {
+  if (segment[0]?.type === 'idn' && segment[1]?.value === '=') {
+    used.add(segment[0].value);
+  }
 }
 
 function cloneItem(item: vscode.CompletionItem): vscode.CompletionItem {

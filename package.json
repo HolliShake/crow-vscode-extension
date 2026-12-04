@@ -98,7 +98,7 @@
   },
   "scripts": {
     "compile": "tsc -p ./",
-    "test": "npm run compile && node --test test/analyzer.test.cjs",
+    "test": "npm run compile && node --test test/analyzer.test.cjs test/completion.test.cjs",
     "watch": "tsc -watch -p ./",
     "package": "vsce package --allow-missing-repository"
   },
