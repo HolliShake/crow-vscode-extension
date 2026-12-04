@@ -1,5 +1,6 @@
 .vscode/**
 src/**
+pyvenv/**
 scripts/**
 **/*.ts
 **/*.map
