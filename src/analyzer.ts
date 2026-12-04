@@ -4,8 +4,8 @@
 // mismatches and argument count mismatches.
 
 import {
-  CrowComment, CrowDiagnostic, CrowPos, Expr, FieldInitExpr, FnDecl, FnProto, Program,
-  Stmt, StructLiteralExpr, TopDecl, VarDecl,
+  CrowComment, CrowDiagnostic, CrowPos, Expr, FieldInitExpr, FnDecl, FnProto, NameToken,
+  Param, Program, Stmt, StructLiteralExpr, TopDecl, TypeNode, VarDecl,
 } from './ast';
 import { PRIMITIVE_TYPES, Token } from './lexer';
 import {
@@ -1041,6 +1041,10 @@ export function resolveSymbol(
   for (const model2 of analysis.fnModels.values()) {
     if (model2.fn.name === name) return { kind: 'fn', info: model2.fn };
   }
+  if (name.startsWith('Array_')) {
+    const array = structOfType(analysis, { category: 'named', name });
+    if (array) return { kind: 'struct', info: array };
+  }
   const struct = analysis.structs.get(name);
   if (struct) return { kind: 'struct', info: struct };
   const union = analysis.unions.get(name);
@@ -1055,6 +1059,188 @@ export function fnModelAt(analysis: Analysis, pos: CrowPos): FnModel | undefined
     if (containsPos(model.fn.start, model.fn.end, pos)) return model;
   }
   return undefined;
+}
+
+export function structOfType(analysis: Analysis, type: CrowType): StructInfo | undefined {
+  if (type.category === 'pointer') {
+    return type.inner ? structOfType(analysis, type.inner) : undefined;
+  }
+  if (type.category === 'array') {
+    const element = type.inner ? typeToString(type.inner) : 'T';
+    const safeElement = element.replace(/\*/g, '__ptr').replace(/[^A-Za-z0-9_]/g, '_');
+    const name = `Array_${safeElement}_${type.length ?? 'T'}`;
+    return generatedArrayStruct(name, type.inner ?? UNKNOWN);
+  }
+  if (type.category === 'result') {
+    const valueType = type.inner ?? UNKNOWN;
+    const suffix = valueType.name ?? typeToString(valueType).replace(/[^A-Za-z0-9_]/g, '_');
+    const name = `_result_${suffix}`;
+    return generatedStruct(name, [
+      generatedField('result', valueType),
+      generatedField('is_error', primitiveFromName('bool')),
+      generatedField('error', { category: 'named', name: 'Error' }),
+    ]);
+  }
+  if (type.category !== 'named' && type.category !== 'generic') return undefined;
+  if (type.name?.startsWith('Array_')) return generatedArrayStruct(type.name);
+
+  const declared = analysis.structs.get(type.name ?? '') ?? analysis.unions.get(type.name ?? '');
+  if (declared) return declared;
+  if (type.name === 'Error') {
+    return generatedStruct('Error', [
+      generatedField('file', primitiveFromName('str')),
+      generatedField('message', primitiveFromName('str')),
+      generatedField('line', primitiveFromName('i32')),
+      generatedField('column', primitiveFromName('i32')),
+    ], [generatedMethod('Error', 'free', primitiveFromName('void'))]);
+  }
+  if (type.name?.startsWith('_result')) {
+    const resultTypeName = type.name.startsWith('_result_')
+      ? type.name.slice('_result_'.length)
+      : '';
+    const resultType = primitiveFromName(resultTypeName);
+    return generatedStruct(type.name, [
+      generatedField('result', resultType.category === 'unknown' ? UNKNOWN : resultType),
+      generatedField('is_error', primitiveFromName('bool')),
+      generatedField('error', { category: 'named', name: 'Error' }),
+    ]);
+  }
+  return undefined;
+}
+
+function generatedArrayStruct(name: string, elementType: CrowType = UNKNOWN): StructInfo {
+  const indexType = primitiveFromName('usize');
+  return generatedStruct(name, [], [
+    generatedMethod(name, 'length', indexType),
+    generatedMethod(
+      name,
+      'set',
+      primitiveFromName('bool'),
+      [
+        { name: 'index', type: indexType },
+        { name: 'value', type: elementType },
+      ],
+    ),
+    generatedMethod(
+      name,
+      'get',
+      { category: 'result', inner: elementType },
+      [{ name: 'index', type: indexType }],
+    ),
+  ]);
+}
+
+function generatedStruct(
+  name: string,
+  fields: FieldInfo[],
+  methods: FnInfo[] = [],
+): StructInfo {
+  const pos: CrowPos = { line: 0, column: 0 };
+  return {
+    name,
+    isUnion: false,
+    fields,
+    methods,
+    generics: [],
+    isPublic: true,
+    doc: [],
+    start: pos,
+    end: pos,
+  };
+}
+
+function generatedField(name: string, type: CrowType): FieldInfo {
+  return {
+    name,
+    type,
+    isPublic: true,
+    start: { line: 0, column: 0 },
+  };
+}
+
+function generatedMethod(
+  owner: string,
+  name: string,
+  ret: CrowType,
+  params: { name: string; type: CrowType }[] = [],
+): FnInfo {
+  const pos: CrowPos = { line: 0, column: 0 };
+  const nameToken: NameToken = { value: name, start: pos, end: pos };
+  const returnType = generatedTypeNode(ret, pos);
+  const nodeParams: Param[] = params.map((param) => ({
+    name: { value: param.name, start: pos, end: pos },
+    type: generatedTypeNode(param.type, pos),
+    start: pos,
+    end: pos,
+  }));
+  const node: FnProto = {
+    decl: 'fn-proto',
+    name: nameToken,
+    params: nodeParams,
+    ret: returnType,
+    variadic: false,
+    isPublic: true,
+    start: pos,
+    end: pos,
+  };
+  return {
+    name,
+    params,
+    ret,
+    variadic: false,
+    isPublic: true,
+    isMethod: true,
+    owner,
+    doc: [],
+    node,
+    start: pos,
+    end: pos,
+  };
+}
+
+function generatedTypeNode(type: CrowType, pos: CrowPos): TypeNode {
+  switch (type.category) {
+    case 'pointer':
+      return {
+        kind: 'pointer',
+        depth: type.depth ?? 1,
+        inner: generatedTypeNode(type.inner ?? UNKNOWN, pos),
+        start: pos,
+        end: pos,
+      };
+    case 'array':
+      return {
+        kind: 'array',
+        inner: generatedTypeNode(type.inner ?? UNKNOWN, pos),
+        start: pos,
+        end: pos,
+      };
+    case 'result':
+      return {
+        kind: 'result',
+        inner: generatedTypeNode(type.inner ?? UNKNOWN, pos),
+        start: pos,
+        end: pos,
+      };
+    case 'named':
+    case 'generic':
+      return {
+        kind: 'named',
+        path: [type.name ?? 'unknown'],
+        genericArgs: type.genericArgs?.map((arg) => generatedTypeNode(arg, pos)),
+        start: pos,
+        end: pos,
+      };
+    case 'unknown':
+      return { kind: 'named', path: ['unknown'], start: pos, end: pos };
+    default:
+      return {
+        kind: 'primitive',
+        name: type.name ?? type.category,
+        start: pos,
+        end: pos,
+      };
+  }
 }
 
 export function visibleLocals(model: FnModel, pos: CrowPos): VarInfo[] {

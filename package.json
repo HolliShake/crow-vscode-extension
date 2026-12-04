@@ -2,7 +2,7 @@
   "name": "crow-lang-support",
   "displayName": "Crow Language Support",
   "description": "Language support for the Crow language (crowc compiler): inline suggestions, auto completion, type hints, datatype & argument-count mismatch detection, and hover documentation.",
-  "version": "0.1.5",
+  "version": "0.1.10",
   "repository": {
     "type": "git",
     "url": "https://github.com/HolliShake/crow-vscode-extension.git"

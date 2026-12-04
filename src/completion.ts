@@ -6,7 +6,8 @@
 
 import * as vscode from 'vscode';
 import {
-  Analysis, FnInfo, fnModelAt, ResolvedSymbol, resolveSymbol, StructInfo, VarInfo, visibleLocals,
+  Analysis, FnInfo, fnModelAt, ResolvedSymbol, resolveSymbol, StructInfo, structOfType,
+  VarInfo, visibleLocals,
 } from './analyzer';
 import { CrowPos } from './ast';
 import { PRIMITIVE_DOCS } from './builtins';
@@ -164,7 +165,8 @@ export function completionsAt(
   // typing `a.f<cursor>` — token is an idn right after a dot
   if (token.type === 'idn' && prevSignificantToken(tokens, idx)?.value === '.') {
     const memberItems = memberCompletions(analysis, tokens, idx - 1, pos, model, documentPath, compilerRoot);
-    const prefix = token.value;
+    const prefixLength = Math.max(0, Math.min(token.value.length, column - token.start.column));
+    const prefix = token.value.slice(0, prefixLength);
     return memberItems.filter((item) => item.label.toString().startsWith(prefix));
   }
   // cursor sits right after the dot (e.g. `p.|;` at a token boundary)
@@ -311,6 +313,18 @@ function memberCompletions(
   }
   if (segments.length === 0) return [];
 
+  if (segments[0] === 'self' && model?.fn.owner) {
+    const selfStruct =
+      analysis.structs.get(model.fn.owner) ?? analysis.unions.get(model.fn.owner);
+    if (selfStruct) {
+      return memberItemsOf(
+        analysis,
+        { kind: 'struct', info: selfStruct },
+        segments.slice(1),
+      );
+    }
+  }
+
   const root = resolveSymbol(analysis, segments[0], model, pos);
   if (root) return memberItemsOf(analysis, root, segments.slice(1));
 
@@ -385,15 +399,3 @@ function memberItemsOf(
   return items;
 }
 
-function structOfType(
-  analysis: Analysis,
-  type: { category: string; name?: string; inner?: unknown },
-): StructInfo | undefined {
-  if (type.category === 'named' || type.category === 'generic') {
-    return analysis.structs.get(type.name ?? '') ?? analysis.unions.get(type.name ?? '');
-  }
-  if (type.category === 'pointer' && typeof type.inner === 'object') {
-    return structOfType(analysis, type.inner as { category: string; name?: string });
-  }
-  return undefined;
-}

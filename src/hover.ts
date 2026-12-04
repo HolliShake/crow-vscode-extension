@@ -4,13 +4,13 @@
 
 import * as vscode from 'vscode';
 import {
-  Analysis, FnInfo, containsPos, fnModelAt, resolveSymbol, StructInfo, VarInfo,
+  Analysis, FnInfo, containsPos, fnModelAt, resolveSymbol, StructInfo, structOfType, VarInfo,
 } from './analyzer';
 import { CrowPos, TypeNode } from './ast';
 import { KEYWORD_DOCS, PRIMITIVE_DOCS } from './builtins';
 import { importedModuleAnalysis } from './importedModules';
 import { DocState } from './store';
-import { CrowType, typeToString } from './types';
+import { typeToString } from './types';
 import { Token } from './lexer';
 
 export function buildFnSignature(fn: FnInfo): string {
@@ -218,7 +218,7 @@ export function hoverAt(
       for (let i = 1; i < segments.length - 1 && struct; i++) {
         const field = struct.fields.find((f) => f.name === segments[i]);
         if (field) {
-          struct = structOfName(analysis, typeRootName(field.type));
+          struct = structOfType(analysis, field.type);
         } else {
           failed = true;
         }
@@ -264,24 +264,8 @@ function toRange(pos: CrowPos): vscode.Range {
   return new vscode.Range(pos.line, pos.column, pos.line + 1, 0);
 }
 
-function typeRootName(type: CrowType): string | undefined {
-  if (type.category === 'named' || type.category === 'generic') return type.name;
-  if ((type.category === 'pointer' || type.category === 'array') && type.inner) {
-    return typeRootName(type.inner);
-  }
-  return undefined;
-}
-
-function structOfName(analysis: Analysis, name: string | undefined): StructInfo | undefined {
-  if (name === undefined) return undefined;
-  return analysis.structs.get(name) ?? analysis.unions.get(name);
-}
-
 function structOfVar(analysis: Analysis, v: VarInfo): StructInfo | undefined {
-  if (v.type.category === 'named' || v.type.category === 'generic') {
-    return structOfName(analysis, v.type.name);
-  }
-  return undefined;
+  return structOfType(analysis, v.type);
 }
 
 export function createHoverProvider(getState: (doc: vscode.TextDocument) => DocState) {

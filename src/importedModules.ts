@@ -12,7 +12,7 @@ export function importedModuleAnalysis(
   documentPath?: string,
   compilerRoot?: string,
 ): Analysis | undefined {
-  if (!documentPath || !compilerRoot) return undefined;
+  if (!documentPath) return undefined;
 
   const importDecl = analysis.program.decls.find(
     (decl): decl is ImportDecl =>
@@ -27,7 +27,7 @@ export function importedModuleAnalysis(
     documentPath,
     compilerRoot,
   );
-  if (!fs.existsSync(modulePath)) return undefined;
+  if (!modulePath) return undefined;
 
   const modifiedAt = fs.statSync(modulePath).mtimeMs;
   const cached = importedModuleCache.get(modulePath);
@@ -69,15 +69,37 @@ function defaultModuleAlias(spec: string): string {
   return spec.split(/[/:]/).pop() ?? spec;
 }
 
-function resolveModulePath(spec: string, documentPath: string, compilerRoot: string): string {
-  let resolved: string;
-  if (spec.includes(':')) {
-    const [prefix, remainder] = spec.split(':', 2);
-    const prefixParts = prefix.replace(/\./g, '/').split('/').filter(Boolean);
-    const remainderParts = remainder.split('/').filter(Boolean);
-    resolved = path.join(compilerRoot, ...prefixParts, ...remainderParts);
-  } else {
-    resolved = path.resolve(path.dirname(documentPath), spec);
+function resolveModulePath(
+  spec: string,
+  documentPath: string,
+  compilerRoot?: string,
+): string | undefined {
+  if (!spec.includes(':')) {
+    const resolved = path.resolve(path.dirname(documentPath), spec);
+    const modulePath = path.extname(resolved).toLowerCase() === '.rv'
+      ? resolved
+      : `${resolved}.rv`;
+    return fs.existsSync(modulePath) ? modulePath : undefined;
   }
-  return path.extname(resolved).toLowerCase() === '.rv' ? resolved : `${resolved}.rv`;
+
+  const [prefix, remainder] = spec.split(':', 2);
+  const prefixParts = prefix.replace(/\./g, '/').split('/').filter(Boolean);
+  const remainderParts = remainder.split('/').filter(Boolean);
+  const roots = compilerRoot ? [path.resolve(compilerRoot)] : [];
+  let directory = path.dirname(documentPath);
+  while (true) {
+    roots.push(directory);
+    const parent = path.dirname(directory);
+    if (parent === directory) break;
+    directory = parent;
+  }
+
+  for (const root of roots) {
+    const resolved = path.join(root, ...prefixParts, ...remainderParts);
+    const modulePath = path.extname(resolved).toLowerCase() === '.rv'
+      ? resolved
+      : `${resolved}.rv`;
+    if (fs.existsSync(modulePath)) return modulePath;
+  }
+  return undefined;
 }

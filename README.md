@@ -36,7 +36,7 @@ and, if needed, `crow.lsp.pythonPath` to the Python 3 executable.
 ### From the packaged extension
 
 ```bash
-code --install-extension crow-lang-support-0.1.5.vsix
+code --install-extension crow-lang-support-0.1.10.vsix
 ```
 
 or in VS Code: *Extensions view → ⋯ → Install from VSIX…*
