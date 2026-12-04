@@ -20,7 +20,7 @@ import { computeInlayHints } from './inlay';
 import { documentSymbols } from './symbols';
 import { createDiagnosticsEngine } from './diagnostics';
 
-function findCompilerRoot(context: vscode.ExtensionContext): string {
+function findCompilerRoot(context: vscode.ExtensionContext): string | undefined {
   const configuredRoot = vscode.workspace
     .getConfiguration('crow')
     .get<string>('lsp.compilerRoot', '')
@@ -36,24 +36,64 @@ function findCompilerRoot(context: vscode.ExtensionContext): string {
     const root = path.resolve(candidate);
     if (fs.existsSync(path.join(root, 'compiler', 'lsp.py'))) return root;
   }
-  throw new Error(
-    'Cannot find compiler/lsp.py. Set crow.lsp.compilerRoot to the CROWC repository root.',
-  );
+  return undefined;
+}
+
+function isPathLookupMiss(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null || !('code' in error)) return false;
+  const code = error.code;
+  return code === 'ENOENT' || code === 'ENOTDIR' || code === 'EACCES';
+}
+
+function findExecutableOnPath(name: string): string | undefined {
+  const pathEntries = process.env.PATH?.split(path.delimiter) ?? [];
+  const extensions =
+    process.platform === 'win32'
+      ? (process.env.PATHEXT ?? '.EXE;.CMD;.BAT;.COM').split(';')
+      : [''];
+
+  for (const entry of pathEntries) {
+    for (const extension of extensions) {
+      const candidate = path.resolve(entry || process.cwd(), `${name}${extension}`);
+      try {
+        if (!fs.statSync(candidate).isFile()) continue;
+        if (process.platform !== 'win32') {
+          fs.accessSync(candidate, fs.constants.X_OK);
+        }
+        return candidate;
+      } catch (error) {
+        if (!isPathLookupMiss(error)) throw error;
+      }
+    }
+  }
+  return undefined;
 }
 
 async function startLanguageClient(
   context: vscode.ExtensionContext,
-  compilerRoot: string,
+  compilerRoot: string | undefined,
 ): Promise<void> {
   const config = vscode.workspace.getConfiguration('crow');
+  const configuredCommand = config.get<string>('lsp.command', '').trim();
+  const binary = configuredCommand || findExecutableOnPath('crowc');
   const configuredPython = config.get<string>('lsp.pythonPath', '').trim();
-  const command =
-    configuredPython || (process.platform === 'win32' ? 'python' : 'python3');
-  const serverOptions: ServerOptions = {
-    command,
-    args: ['-m', 'compiler.lsp'],
-    options: { cwd: compilerRoot },
-  };
+  let serverOptions: ServerOptions;
+  if (binary) {
+    serverOptions = { command: binary, args: ['--lsp-serve'] };
+  } else {
+    if (!compilerRoot) {
+      throw new Error(
+        'Cannot find the CROWC language server. Install crowc on PATH, set ' +
+        'crow.lsp.command to its executable, or set crow.lsp.compilerRoot to a source checkout.',
+      );
+    }
+    serverOptions = {
+      command:
+        configuredPython || (process.platform === 'win32' ? 'python' : 'python3'),
+      args: ['-m', 'compiler.lsp'],
+      options: { cwd: compilerRoot },
+    };
+  }
   const clientOptions: LanguageClientOptions = {
     documentSelector: [{ scheme: 'file', language: 'crow' }],
   };

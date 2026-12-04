@@ -2,7 +2,7 @@
   "name": "crow-lang-support",
   "displayName": "Crow Language Support",
   "description": "Language support for the Crow language (crowc compiler): inline suggestions, auto completion, type hints, datatype & argument-count mismatch detection, and hover documentation.",
-  "version": "0.1.10",
+  "version": "0.1.11",
   "repository": {
     "type": "git",
     "url": "https://github.com/HolliShake/crow-vscode-extension.git"
@@ -58,6 +58,11 @@
           "default": "",
           "description": "Python 3 executable used to run the CROWC language server; defaults to python3 (python on Windows)."
         },
+        "crow.lsp.command": {
+          "type": "string",
+          "default": "",
+          "description": "CROWC executable for LSP mode. Defaults to crowc on PATH; set an absolute path if needed."
+        },
         "crow.lsp.compilerRoot": {
           "type": "string",
           "default": "",
@@ -93,6 +98,7 @@
   },
   "scripts": {
     "compile": "tsc -p ./",
+    "test": "npm run compile && node --test test/analyzer.test.cjs",
     "watch": "tsc -watch -p ./",
     "package": "vsce package --allow-missing-repository"
   },

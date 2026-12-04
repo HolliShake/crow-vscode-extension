@@ -321,6 +321,7 @@ function memberCompletions(
         analysis,
         { kind: 'struct', info: selfStruct },
         segments.slice(1),
+        segments.length === 1 && !selfStruct.isUnion ? model.fn.owner : undefined,
       );
     }
   }
@@ -362,6 +363,7 @@ function memberItemsOf(
   analysis: Analysis,
   root: ResolvedSymbol,
   remaining: string[],
+  privateOwner?: string,
 ): vscode.CompletionItem[] {
   let struct: StructInfo | undefined;
   if (root.kind === 'var') {
@@ -371,9 +373,12 @@ function memberItemsOf(
   }
   if (!struct) return [];
 
-  for (const seg of remaining) {
+  for (const [index, seg] of remaining.entries()) {
     const field = struct.fields.find((f) => f.name === seg);
     if (field) {
+      if (!field.isPublic && !(index === 0 && privateOwner === struct.name)) {
+        return [];
+      }
       struct = structOfType(analysis, field.type);
     } else {
       return [];
@@ -382,13 +387,16 @@ function memberItemsOf(
   }
 
   const items: vscode.CompletionItem[] = [];
+  const allowPrivate = remaining.length === 0 && privateOwner === struct.name;
   for (const field of struct.fields) {
+    if (!field.isPublic && !allowPrivate) continue;
     const item = new vscode.CompletionItem(field.name, vscode.CompletionItemKind.Field);
     item.detail = `${struct.name}.${field.name}: ${typeToString(field.type)}`;
     item.sortText = `1_${field.name}`;
     items.push(item);
   }
   for (const method of struct.methods) {
+    if (!method.isPublic && !allowPrivate) continue;
     const item = new vscode.CompletionItem(method.name, vscode.CompletionItemKind.Method);
     item.detail = buildFnSignature(method);
     const params = method.params.map((p, j) => `\${${j + 1}:${p.name}}`).join(', ');

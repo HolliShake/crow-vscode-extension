@@ -14,7 +14,7 @@ Syntax diagnostics come from the compiler's Python language server. TypeScript e
 
 ### Code completion
 
-Context-aware suggestions for keywords, snippets, in-scope symbols, builtin types, and struct fields and methods. Member suggestions appear after `.`, or invoke completion manually with `Ctrl+Space`.
+Context-aware suggestions for keywords, snippets, in-scope symbols, builtin types, and struct fields and methods, including the built-in `free()` method on structs and unions. Member suggestions appear after `.`, or invoke completion manually with `Ctrl+Space`.
 
 ### Inlay hints
 
@@ -35,6 +35,8 @@ Literal type hints show the compiler-selected type when it differs from the decl
   - Pointer pointees must match. `*void` accepts any pointer, `void*` converts to object pointers, and `str` and `*char` are interchangeable.
   - Literals and `null` follow the compiler's destination adaptation rules; for example, `200` does not fit in `i8`.
 - **Argument counts:** Detects calls with too few or too many arguments, including `at least N` for variadic C prototypes.
+- **Struct helper methods:** Checks that `construct` is private and takes no explicit arguments with a `void` return type. User-defined `free` methods must also take no explicit arguments and return `void`.
+- **Member visibility:** Checks private struct and union fields and private struct methods. Private struct members are accessible only through `self` inside methods of their declaring struct; private union fields cannot be accessed.
 - **Live syntax diagnostics:** Error recovery reports multiple problems in broken files while preserving editor features for intact code.
 
 ### Editor tools
@@ -46,10 +48,12 @@ Literal type hints show the compiler-selected type when it differs from the decl
 
 ## Installation
 
-Python 3 is required to run the compiler language server. In a source checkout,
-the extension detects the repository root automatically. For a separately
-installed extension, set `crow.lsp.compilerRoot` to the CROWC repository root
-and, if needed, `crow.lsp.pythonPath` to the Python 3 executable.
+The extension first looks for the packaged `crowc` executable on `PATH` and
+starts it with `--lsp-serve`. If it is not available, it falls back to Python
+when a CROWC source checkout is available. You can set `crow.lsp.command` to
+the executable's full path when VS Code does not inherit the PATH containing
+it. For the Python fallback, set `crow.lsp.compilerRoot` to the CROWC repository
+root and, if needed, `crow.lsp.pythonPath` to the Python 3 executable.
 
 ### From the packaged extension
 
@@ -89,6 +93,7 @@ Open any `.rv` file. The extension activates automatically.
 |:--|:--|:--|
 | `crow.lsp.compilerRoot` | Auto-detected | CROWC repository root containing `compiler/lsp.py` |
 | `crow.lsp.pythonPath` | `python3` (`python` on Windows) | Python executable for the compiler LSP |
+| `crow.lsp.command` | Auto-detected `crowc` | CROWC executable; launched with `--lsp-serve` |
 | `crow.maxDiagnostics` | `200` | Maximum diagnostics per file |
 | `crow.inlineSuggestions` | `true` | Parameter-name inlay hints |
 | `crow.inlineTypeHints` | `true` | Literal-type inlay hints |

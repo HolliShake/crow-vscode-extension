@@ -215,6 +215,7 @@ export function analyze(
         break;
       case 'member':
         walkExprChecks(expr.obj, model);
+        checkMemberAccess(expr, model);
         break;
       case 'array':
         for (const el of expr.elements) walkExprChecks(el, model);
@@ -320,6 +321,13 @@ export function analyze(
           field.name.end,
         );
       } else {
+        if (!fieldInfo.isPublic) {
+          typeError(
+            `private field '${field.name.value}' is only accessible through 'self' inside a method of '${structInfo.name}'`,
+            field.name.start,
+            field.name.end,
+          );
+        }
         const expected = specializeType(fieldInfo.type, genericTypes);
         const actual = inferExpr(field.value, model, field.value.start);
         const error = checkAssignability(expected, actual);
@@ -333,6 +341,38 @@ export function analyze(
       }
       walkExprChecks(field.value, model);
     }
+  }
+
+  function checkMemberAccess(
+    expr: Extract<Expr, { expr: 'member' }>,
+    model: FnModel | undefined,
+  ): void {
+    const owner = lookupStructOfType(inferExpr(expr.obj, model, expr.obj.start));
+    if (!owner) return;
+
+    const field = owner.fields.find((item) => item.name === expr.name.name);
+    const method = owner.methods.find((item) => item.name === expr.name.name);
+    const member = field ?? method;
+    if (!member || member.isPublic) return;
+
+    const selfAccess =
+      !owner.isUnion &&
+      model?.fn.isMethod === true &&
+      model.fn.owner === owner.name &&
+      isSelfReceiver(expr.obj);
+    if (selfAccess) return;
+
+    const kind = field ? 'field' : 'method';
+    typeError(
+      `private ${kind} '${expr.name.name}' is only accessible through 'self' inside a method of '${owner.name}'`,
+      expr.name.start,
+      expr.name.end,
+    );
+  }
+
+  function isSelfReceiver(expr: Expr): boolean {
+    if (expr.expr === 'paren') return isSelfReceiver(expr.inner);
+    return expr.expr === 'ident' && expr.name === 'self';
   }
 
   function specializeType(type: CrowType, substitutions: Map<string, CrowType>): CrowType {
@@ -426,10 +466,27 @@ export function analyze(
               start: member.start,
             });
           } else {
+            const ret = typeFromNode(member.ret);
+            if (member.name.value === 'construct' && member.isPublic) {
+              typeError(
+                "'construct' method cannot be public",
+                member.start,
+                member.end,
+              );
+            } else if (
+              (member.name.value === 'construct' || member.name.value === 'free') &&
+              (member.params.length > 0 || ret.category !== 'void')
+            ) {
+              typeError(
+                `'${member.name.value}' method must take no parameters and return void`,
+                member.start,
+                member.end,
+              );
+            }
             info.methods.push({
               name: member.name.value,
               params: member.params.map((p) => ({ name: p.name.value, type: typeFromNode(p.type) })),
-              ret: typeFromNode(member.ret),
+              ret,
               variadic: false,
               isPublic: member.isPublic,
               isMethod: true,
@@ -440,6 +497,9 @@ export function analyze(
               end: member.end,
             });
           }
+        }
+        if (!info.methods.some((method) => method.name === 'free')) {
+          info.methods.push(generatedMethod(info.name, 'free', primitiveFromName('void')));
         }
         if (!analysis.structs.has(info.name)) analysis.structs.set(info.name, info);
         break;
@@ -461,6 +521,7 @@ export function analyze(
           start: decl.start,
           end: decl.end,
         };
+        info.methods.push(generatedMethod(info.name, 'free', primitiveFromName('void')));
         if (!analysis.unions.has(info.name)) analysis.unions.set(info.name, info);
         break;
       }
@@ -708,6 +769,10 @@ export function analyze(
           }
         }
       }
+      const owner = lookupStructOfType(inferExpr(callee.obj, model, pos));
+      if (owner) {
+        return owner.methods.find((method) => method.name === callee.name.name);
+      }
     }
     return undefined;
   }
@@ -831,6 +896,9 @@ export function analyze(
             return UNKNOWN;
         }
       case 'ident': {
+        if (expr.name === 'self' && model?.fn.isMethod && model.fn.owner) {
+          return { category: 'named', name: model.fn.owner };
+        }
         const varInfo = resolveVar(expr.name, model, pos);
         if (varInfo) return varInfo.type;
         if (analysis.functions.has(expr.name)) return UNKNOWN; // function reference
@@ -840,18 +908,9 @@ export function analyze(
         return UNKNOWN;
       }
       case 'member': {
-        const segments = memberPath(expr);
-        if (segments.length >= 2) {
-          const root = segments[0];
-          const varInfo = resolveVar(root, model, pos);
-          if (varInfo) {
-            const struct = lookupStructOfType(varInfo.type);
-            if (struct) {
-              const field = struct.fields.find((f) => f.name === segments[segments.length - 1]);
-              if (field) return field.type;
-            }
-          }
-        }
+        const struct = lookupStructOfType(inferExpr(expr.obj, model, pos));
+        const field = struct?.fields.find((item) => item.name === expr.name.name);
+        if (field) return field.type;
         return UNKNOWN;
       }
       case 'index': {
