@@ -546,8 +546,8 @@ class Parser {
 
   private parseBlockLevelStatement(): Stmt | null {
     if (this.check('{')) return this.parseBlockStatement();
-    if (this.check('let') || this.check('const') || this.check('var')) {
-      const kw = this.lookahead.value as 'let' | 'const' | 'var';
+    if (this.check('let') || this.check('const')) {
+      const kw = this.lookahead.value as 'let' | 'const';
       return this.parseVariableDeclaration(kw, false);
     }
     if (this.check('if')) return this.parseIfStatement();
@@ -772,7 +772,14 @@ class Parser {
     }
     const token = this.consume();
     const raw = token.value.slice(1, -1);
-    return { expr: 'literal', literalKind: 'string', value: raw, start: token.start, end: token.end };
+    return {
+      expr: 'literal',
+      literalKind: 'string',
+      value: raw,
+      quote: token.value[0],
+      start: token.start,
+      end: token.end,
+    };
   }
 
   private parseTerminal(): Expr | null {
@@ -810,6 +817,7 @@ class Parser {
     // A name directly followed by `{` starts a struct or union literal.
     if (this.lookahead.type === 'idn') {
       let name = this.parseIdentifier(false) as Expr;
+      let typeArguments: TypeNode[] | undefined;
       if (this.check('.')) {
         this.expect('.');
         const member = this.parseIdentifier(false) as Extract<Expr, { expr: 'ident' }>;
@@ -819,10 +827,10 @@ class Parser {
         }
       }
       if (this.check('<') && this.genericLiteralAhead()) {
-        this.parseGenericArguments();
+        typeArguments = this.parseGenericArguments();
       }
       if (this.check('{')) {
-        return this.parseStructLiteral(name);
+        return this.parseStructLiteral(name, typeArguments);
       }
       return name;
     }
@@ -840,11 +848,14 @@ class Parser {
       start: typeName.start,
       end: typeName.end,
     };
-    const literal = this.parseStructLiteral(nameExpr);
+    const literal = this.parseStructLiteral(nameExpr, typeName.genericArgs);
     return { expr: 'new', literal, start: pos, end: this.lastEnd };
   }
 
-  private parseStructLiteral(typeName: Expr): StructLiteralExpr {
+  private parseStructLiteral(
+    typeName: Expr,
+    typeArguments?: TypeNode[],
+  ): StructLiteralExpr {
     const names = new Set<string>();
 
     const parseFieldInitializer = (): FieldInitExpr => {
@@ -886,7 +897,14 @@ class Parser {
       }
     }
     this.expect('}');
-    return { expr: 'struct-literal', typeName, fields, start, end: this.lastEnd };
+    return {
+      expr: 'struct-literal',
+      typeName,
+      typeArguments,
+      fields,
+      start,
+      end: this.lastEnd,
+    };
   }
 
   private parseParentheses(): Expr {

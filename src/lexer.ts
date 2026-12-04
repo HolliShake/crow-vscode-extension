@@ -44,7 +44,7 @@ const OPERATORS: readonly string[] = [
 const OPERATOR_SET = new Set(OPERATORS);
 const MAX_OPERATOR_LENGTH = Math.max(...OPERATORS.map((op) => op.length));
 
-const ESCAPES = new Set(['n', 't', 'r', '0', '\\', "'", '"']);
+const ESCAPES = new Set(['n', 't', 'r', 'v', 'f', '0', '\\', "'", '"']);
 const HEX_DIGITS = new Set('0123456789abcdefABCDEF');
 
 const WHITESPACE_RUN = /[ \t\r\n\f\v]+/y;
@@ -101,14 +101,22 @@ export function tokenize(content: string): LexResult {
     return i < length ? content[i] : '';
   };
 
+  const runeAt = (at: number): string => {
+    const codePoint = content.codePointAt(at);
+    return codePoint === undefined ? '' : String.fromCodePoint(codePoint);
+  };
+
+  const isIdentifierStartAt = (at: number): boolean => IDENT_START.test(runeAt(at));
+  const isIdentifierPartAt = (at: number): boolean => IDENT_PART.test(runeAt(at));
+
   const advance = (): string => {
-    const rune = content[index];
-    index += 1;
+    const rune = runeAt(index);
+    index += rune.length;
     if (rune === '\n') {
       line += 1;
       column = 0;
     } else {
-      column += 1;
+      column += rune.length;
     }
     return rune;
   };
@@ -175,7 +183,7 @@ export function tokenize(content: string): LexResult {
     const start = mark();
     const startIndex = index;
     let end = startIndex;
-    while (end < length && IDENT_PART.test(content[end])) end += 1;
+    while (end < length && isIdentifierPartAt(end)) end += runeAt(end).length;
     advanceTo(end);
     const value = content.slice(startIndex, end);
     tokens.push({ type: KEYWORDS.has(value) ? 'key' : 'idn', value, start, end: mark() });
@@ -225,7 +233,7 @@ export function tokenize(content: string): LexResult {
     }
 
     // `12abc` or `0x1g` is malformed, not two adjacent tokens.
-    if (IDENT_PART.test(peek())) {
+    if (isIdentifierPartAt(index)) {
       const badStart = index;
       let end = index;
       while (end < length && IDENT_PART.test(content[end])) end += 1;
@@ -314,7 +322,8 @@ export function tokenize(content: string): LexResult {
       }
     }
     if (!matched) {
-      error(`unexpected character ${JSON.stringify(peek())}`, start.line, start.column);
+      const rune = runeAt(index);
+      error(`unexpected character ${JSON.stringify(rune)}`, start.line, start.column);
       advance();
     }
   };
@@ -323,7 +332,7 @@ export function tokenize(content: string): LexResult {
     skipTrivia();
     if (index >= length) break;
     const rune = content[index];
-    if (IDENT_START.test(rune)) {
+    if (isIdentifierStartAt(index)) {
       nextIdentifier();
     } else if (isNumeric(rune)) {
       nextNumber();

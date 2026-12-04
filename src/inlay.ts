@@ -7,14 +7,16 @@ import * as vscode from 'vscode';
 import { Analysis, containsPos, FnInfo, fnModelAt } from './analyzer';
 import { CrowPos, Expr, Program, Stmt, TopDecl, TypeNode, VarDecl } from './ast';
 import { DocState } from './store';
-import { CrowType, typeToString } from './types';
+import {
+  CrowType, integerLiteralType, parseIntLiteral, typeToString,
+} from './types';
 
 export function computeInlayHints(
   state: DocState,
   range: vscode.Range,
 ): vscode.InlayHint[] {
   const analysis = state.analysis;
-  const settings = analysis.settings as { inlineSuggestions?: boolean; inlineTypeHints?: boolean };
+  const settings = analysis.settings;
   const hints: vscode.InlayHint[] = [];
   const model = fnModelAt(analysis, { line: range.start.line, column: range.start.character });
 
@@ -180,25 +182,24 @@ export function computeInlayHints(
   function literalTypeHint(value: Expr, declared: CrowType | undefined): void {
     if (settings.inlineTypeHints === false) return;
     if (value.expr !== 'literal') return;
-    let literalType: CrowType | undefined;
-    if (value.literalKind === 'int') literalType = { category: 'int', name: undefined };
-    else if (value.literalKind === 'float') literalType = { category: 'float', name: undefined };
-    else return;
-
-    const label =
-      literalType.category === 'int'
-        ? analysis.settings.defaultIntType
-        : analysis.settings.defaultFloatType;
+    let category: 'int' | 'float';
+    let label: string | undefined;
+    if (value.literalKind === 'int') {
+      category = 'int';
+      label = integerLiteralType(parseIntLiteral(value.value));
+    } else if (value.literalKind === 'float') {
+      category = 'float';
+      label = 'f64';
+    } else return;
+    if (!label) return;
 
     // Only show when the literal's natural type differs from the declared one,
     // which is when an implicit conversion is happening.
-    if (declared && declared.category === literalType.category && declared.name === label) {
-      return;
-    }
+    if (declared && declared.category === category && declared.name === label) return;
     const vsPos = new vscode.Position(value.end.line, value.end.column);
     if (!rangeContainsPos(range, vsPos)) return;
     const hint = new vscode.InlayHint(vsPos, `: ${label}`, vscode.InlayHintKind.Type);
-    hint.tooltip = `This ${literalType.category === 'int' ? 'integer' : 'float'} literal has type \`${label}\`; the compiler converts it to the declared type.`;
+    hint.tooltip = `This ${category === 'int' ? 'integer' : 'float'} literal has type \`${label}\`; the compiler converts it to the declared type.`;
     hints.push(hint);
   }
 

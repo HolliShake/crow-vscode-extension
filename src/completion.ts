@@ -18,7 +18,7 @@ import { containsPos } from './analyzer';
 
 const TOP_LEVEL_KEYWORDS = ['import', 'include', 'pub', 'struct', 'union', 'fn', 'var', 'const'];
 const STATEMENT_KEYWORDS = [
-  'var', 'let', 'const', 'if', 'else', 'switch', 'case', 'default', 'for', 'while', 'do',
+  'let', 'const', 'if', 'else', 'switch', 'case', 'default', 'for', 'while', 'do',
   'continue', 'break', 'return', 'new', 'sizeof', 'true', 'false', 'null',
 ];
 
@@ -198,7 +198,7 @@ export function completionsAt(
         items.push(s);
       }
     } else {
-      if (!['include', 'import'].includes(s.label.toString())) {
+      if (!['include', 'import', 'var'].includes(s.label.toString())) {
         items.push(s);
       }
     }

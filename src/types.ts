@@ -58,14 +58,15 @@ export const FLOAT_TYPES: Record<string, { name: string; size: number; precision
 };
 
 /** Inclusive [min, max] of an integer type; null when the name is unknown. */
-export function intRange(name: string): [number, number] | null {
+export function intRange(name: string): [bigint, bigint] | null {
   const info = INT_TYPES[name];
   if (!info) return null;
+  const bits = BigInt(info.size * 8);
   if (info.signed) {
-    const half = 2 ** (info.size * 8 - 1);
-    return [-half, half - 1];
+    const half = 1n << (bits - 1n);
+    return [-half, half - 1n];
   }
-  return [0, 2 ** (info.size * 8) - 1];
+  return [0n, (1n << bits) - 1n];
 }
 
 // ---------------------------------------------------------------------------
@@ -95,12 +96,18 @@ export interface CrowType {
   depth?: number;
   /** pointer / array / result inner type */
   inner?: CrowType;
+  /** Type arguments for a generic struct. */
+  genericArgs?: CrowType[];
+  /** Element types when this is an array literal. */
+  arrayItems?: CrowType[];
   /** array length when known (fixed-size arrays have value semantics) */
   length?: number;
   /** true when the expression is a literal: it adapts to the target type */
   isLiteral?: boolean;
+  /** A valid single-quoted ASCII character literal. */
+  isCharLiteral?: boolean;
   /** numeric value of an integer literal, when parseable */
-  literalValue?: number;
+  literalValue?: bigint;
 }
 
 export const UNKNOWN: CrowType = { category: 'unknown' };
@@ -113,6 +120,7 @@ export function typeFromNode(node: TypeNode): CrowType {
       return {
         category: node.genericArgs ? 'generic' : 'named',
         name: node.path.join('.'),
+        genericArgs: node.genericArgs?.map(typeFromNode),
       };
     case 'pointer':
       return { category: 'pointer', depth: node.depth, inner: typeFromNode(node.inner) };
@@ -131,7 +139,9 @@ function arrayLength(node: Extract<TypeNode, { kind: 'array' }>): number | undef
   const size = node.size;
   if (size && size.expr === 'literal' && size.literalKind === 'int') {
     const value = parseIntLiteral(size.value);
-    return typeof value === 'number' ? value : undefined;
+    return typeof value === 'bigint' && value >= 0n && value <= BigInt(Number.MAX_SAFE_INTEGER)
+      ? Number(value)
+      : undefined;
   }
   return undefined;
 }
@@ -144,6 +154,37 @@ export function primitiveFromName(name: string): CrowType {
   if (name === 'char') return { category: 'char', name };
   if (name === 'void') return { category: 'void', name };
   return { category: 'unknown' };
+}
+
+/** C's integer promotions and usual arithmetic conversions. */
+export function commonNumericType(left: CrowType, right: CrowType): CrowType {
+  if (left.category === 'float' || right.category === 'float') {
+    return primitiveFromName(
+      left.name === 'f64' || right.name === 'f64' ? 'f64' : 'f32',
+    );
+  }
+  if (left.category !== 'int' || right.category !== 'int') return UNKNOWN;
+
+  const leftInfo = INT_TYPES[left.name ?? ''];
+  const rightInfo = INT_TYPES[right.name ?? ''];
+  if (!leftInfo || !rightInfo) return UNKNOWN;
+  const leftName = leftInfo.size < 4 ? 'i32' : leftInfo.name;
+  const rightName = rightInfo.size < 4 ? 'i32' : rightInfo.name;
+  const promotedLeft = INT_TYPES[leftName];
+  const promotedRight = INT_TYPES[rightName];
+
+  if (promotedLeft.signed === promotedRight.signed) {
+    return primitiveFromName(
+      promotedLeft.valueBits >= promotedRight.valueBits ? leftName : rightName,
+    );
+  }
+  const unsignedName = promotedLeft.signed ? rightName : leftName;
+  const signedName = promotedLeft.signed ? leftName : rightName;
+  const unsigned = INT_TYPES[unsignedName];
+  const signed = INT_TYPES[signedName];
+  return primitiveFromName(
+    unsigned.valueBits >= signed.valueBits ? unsignedName : signedName,
+  );
 }
 
 export function typeToString(type: CrowType): string {
@@ -168,7 +209,9 @@ export function typeToString(type: CrowType): string {
     case 'named':
       return type.name ?? '<named>';
     case 'generic':
-      return type.name ?? '<named>';
+      return `${type.name ?? '<named>'}${
+        type.genericArgs ? `<${type.genericArgs.map(typeToString).join(', ')}>` : ''
+      }`;
     case 'result':
       return `!${typeToString(type.inner ?? UNKNOWN)}`;
   }
@@ -205,8 +248,14 @@ export function sameType(left: CrowType, right: CrowType): boolean {
       return sameType(left.inner ?? UNKNOWN, right.inner ?? UNKNOWN);
     case 'named':
     case 'generic':
-      // Full dotted name stands in for the compiler's module-prefixed C name.
-      return left.name === right.name;
+      // Generic arguments contribute to the compiler's specialized C name.
+      return (
+        left.name === right.name &&
+        (left.genericArgs?.length ?? 0) === (right.genericArgs?.length ?? 0) &&
+        (left.genericArgs ?? []).every((argument, index) =>
+          sameType(argument, right.genericArgs![index]),
+        )
+      );
     case 'null':
       return true; // null == null
     default:
@@ -347,22 +396,63 @@ export function canCast(source: CrowType, target: CrowType): boolean {
 // checkAssignability — editor entry point
 // ---------------------------------------------------------------------------
 
-export interface TypeCheckOptions {
-  defaultIntType: string;
-  defaultFloatType: string;
-}
-
 /** Parse an integer literal token (decimal, 0x/0b/0o, underscores). */
-export function parseIntLiteral(text: string): number | undefined {
+export function parseIntLiteral(text: string): bigint | undefined {
   const cleaned = text.replace(/_/g, '').toLowerCase();
   try {
-    if (cleaned.startsWith('0x')) return parseInt(cleaned.slice(2), 16);
-    if (cleaned.startsWith('0b')) return parseInt(cleaned.slice(2), 2);
-    if (cleaned.startsWith('0o')) return parseInt(cleaned.slice(2), 8);
-    if (/^-?\d+$/.test(cleaned)) return parseInt(cleaned, 10);
+    if (/^0[0-9]+$/.test(cleaned) && /[1-9]/.test(cleaned)) return undefined;
+    if (/^0x[0-9a-f]+$/.test(cleaned)) return BigInt(cleaned);
+    if (/^0b[01]+$/.test(cleaned)) return BigInt(cleaned);
+    if (/^0o[0-7]+$/.test(cleaned)) return BigInt(cleaned);
+    if (/^-?\d+$/.test(cleaned)) return BigInt(cleaned);
   } catch {
-    /* fall through */
+    return undefined;
   }
+  return undefined;
+}
+
+/** Match the compiler's single-quoted, one-ASCII-character adaptation. */
+export function isAsciiCharLiteral(value: string, quote: string | undefined): boolean {
+  if (quote !== "'") return false;
+  const escapes: Record<string, string> = {
+    n: '\n',
+    t: '\t',
+    r: '\r',
+    v: '\v',
+    f: '\f',
+    '0': '\0',
+    '\\': '\\',
+    "'": "'",
+    '"': '"',
+  };
+  let decoded = '';
+  for (let index = 0; index < value.length; index++) {
+    if (value[index] !== '\\') {
+      decoded += value[index];
+      continue;
+    }
+    const escape = value[++index];
+    if (escape === 'u' || escape === 'U') {
+      const length = escape === 'u' ? 4 : 8;
+      const codePoint = Number.parseInt(value.slice(index + 1, index + 1 + length), 16);
+      if (!Number.isFinite(codePoint) || codePoint > 0x10ffff) return false;
+      decoded += String.fromCodePoint(codePoint);
+      index += length;
+      continue;
+    }
+    const replacement = escapes[escape];
+    if (replacement === undefined) return false;
+    decoded += replacement;
+  }
+  return Array.from(decoded).length === 1 && decoded.charCodeAt(0) <= 0x7f;
+}
+
+/** Match the compiler's default integer literal type selection. */
+export function integerLiteralType(value: bigint | undefined): string | undefined {
+  if (value === undefined) return undefined;
+  if (value < 2n ** 31n) return 'i32';
+  if (value < 2n ** 63n) return 'i64';
+  if (value < 2n ** 64n) return 'u64';
   return undefined;
 }
 
@@ -377,18 +467,36 @@ export function parseIntLiteral(text: string): number | undefined {
 export function checkAssignability(
   declared: CrowType,
   actual: CrowType,
-  options: TypeCheckOptions,
+  options: { allowResultWrap?: boolean } = {},
 ): string | null {
   if (declared.category === 'unknown' || actual.category === 'unknown') return null;
   if (declared.category === 'null') return null;
 
-  // Result types accept their inner value: the compiler wraps implicitly.
-  const target = declared.category === 'result' ? (declared.inner ?? UNKNOWN) : declared;
+  if (declared.category === 'result' && sameType(declared, actual)) return null;
+  const target =
+    declared.category === 'result' && options.allowResultWrap
+      ? (declared.inner ?? UNKNOWN)
+      : declared;
   if (target.category === 'unknown') return null;
+
+  if (target.category === 'array' && actual.category === 'array' && actual.isLiteral) {
+    if (
+      target.length !== undefined &&
+      actual.length !== undefined &&
+      actual.length > target.length
+    ) {
+      return `too many items for '${typeToString(target)}': got ${actual.length}`;
+    }
+    for (const item of actual.arrayItems ?? []) {
+      const error = checkAssignability(target.inner ?? UNKNOWN, item);
+      if (error) return error;
+    }
+    return null;
+  }
 
   // -- literal adaptation ---------------------------------------------------
   if (actual.isLiteral || actual.category === 'null') {
-    const litErr = checkLiteral(target, actual, options);
+    const litErr = checkLiteral(target, actual);
     if (litErr) return litErr;
     return null;
   }
@@ -397,56 +505,59 @@ export function checkAssignability(
   if (canStore(target, actual)) return null;
 
   const why = rejectionReason(target, actual);
-  return `type mismatch: ${why} '${typeName(actual, options)}' cannot be assigned to '${typeName(target, options)}'`;
+  return `type mismatch: ${why} '${typeName(actual)}' cannot be assigned to '${typeName(target)}'`;
 }
 
-function checkLiteral(target: CrowType, actual: CrowType, options: TypeCheckOptions): string | null {
-  const mismatch = (what: string) =>
-    `type mismatch: ${what} '${typeName(actual, options)}' cannot be assigned to '${typeName(target, options)}'`;
+function checkLiteral(target: CrowType, actual: CrowType): string | null {
+  const mismatch = () =>
+    `type mismatch: '${typeName(actual)}' cannot be assigned to '${typeName(target)}'`;
 
   switch (actual.category) {
     case 'null':
-      // null adapts to pointer-like destinations only.
-      if (
-        target.category === 'pointer' ||
-        target.category === 'str' ||
-        isNamedCompound(target)
-      ) {
+      // The compiler represents null as a void pointer.
+      if (target.category === 'pointer' || target.category === 'str') {
         return null;
       }
-      return mismatch('null cannot be assigned to');
+      return mismatch();
 
     case 'int':
-      // An integer literal adapts to any numeric destination it fits.
+      // Integer literals adapt to integer targets; float storage uses the
+      // literal's compiler-selected integer type.
       if (isInt(target)) {
         if (actual.literalValue !== undefined) {
           const range = intRange(target.name ?? '');
           if (range && (actual.literalValue < range[0] || actual.literalValue > range[1])) {
-            return `type mismatch: integer literal ${actual.literalValue} does not fit in '${typeName(target, options)}'`;
+            return `type mismatch: integer literal ${actual.literalValue} does not fit in '${typeName(target)}'`;
           }
         }
         return null;
       }
-      if (target.category === 'float') return null; // adapted, then stored
-      if (target.category === 'char') return null; // adapted to char
-      return mismatch('integer literal cannot be assigned to');
+      if (
+        target.category === 'float' &&
+        actual.name !== undefined &&
+        canStore(target, { category: 'int', name: actual.name })
+      ) {
+        return null;
+      }
+      return mismatch();
 
     case 'float':
       if (target.category === 'float') return null; // adapted to the float type
-      return mismatch('float literal cannot be assigned to');
+      return mismatch();
 
     case 'str':
       // A string literal is a `str` value: same rules as can_store(Str, ...).
       if (target.category === 'str') return null;
+      if (target.category === 'char' && actual.isCharLiteral) return null;
       if (target.category === 'pointer') {
         const el = target.inner ?? UNKNOWN;
         if (el.category === 'char' || el.category === 'void') return null;
       }
-      return mismatch("string literal cannot be assigned to");
+      return mismatch();
 
     case 'bool':
       if (target.category === 'bool') return null;
-      return mismatch('boolean literal cannot be assigned to');
+      return mismatch();
 
     default:
       return null; // unmodelled literal kinds stay silent
@@ -472,8 +583,6 @@ function rejectionReason(target: CrowType, actual: CrowType): string {
   return 'cannot assign';
 }
 
-function typeName(type: CrowType, options: TypeCheckOptions): string {
-  if (type.category === 'int' && type.name === undefined) return options.defaultIntType;
-  if (type.category === 'float' && type.name === undefined) return options.defaultFloatType;
+function typeName(type: CrowType): string {
   return typeToString(type);
 }

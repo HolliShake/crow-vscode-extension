@@ -3,6 +3,7 @@
   "displayName": "Crow Language Support",
   "description": "Language support for the Crow language (crowc compiler): inline suggestions, auto completion, type hints, datatype & argument-count mismatch detection, and hover documentation.",
   "version": "0.1.4",
+  "icon": "./crow.png",
   "publisher": "crowc",
   "license": "MIT",
   "engines": {
@@ -29,6 +30,10 @@
         "extensions": [
           ".rv"
         ],
+        "icon": {
+          "light": "./crow.png",
+          "dark": "./crow.png"
+        },
         "configuration": "./language-configuration.json"
       }
     ],
@@ -42,25 +47,15 @@
     "configuration": {
       "title": "Crow",
       "properties": {
-        "crow.defaultIntType": {
+        "crow.lsp.pythonPath": {
           "type": "string",
-          "enum": [
-            "i8",
-            "i16",
-            "i32",
-            "i64"
-          ],
-          "default": "i32",
-          "description": "Integer type assumed for integer literals when computing type hints and datatype mismatches."
+          "default": "",
+          "description": "Python 3 executable used to run the CROWC language server; defaults to python3 (python on Windows)."
         },
-        "crow.defaultFloatType": {
+        "crow.lsp.compilerRoot": {
           "type": "string",
-          "enum": [
-            "f32",
-            "f64"
-          ],
-          "default": "f64",
-          "description": "Float type assumed for floating-point literals when computing type hints and datatype mismatches."
+          "default": "",
+          "description": "Path to the CROWC repository containing compiler/lsp.py. Automatically detected in a source checkout or workspace."
         },
         "crow.maxDiagnostics": {
           "type": "number",
@@ -93,12 +88,15 @@
   "scripts": {
     "compile": "tsc -p ./",
     "watch": "tsc -watch -p ./",
-    "package": "vsce package --no-dependencies --allow-missing-repository"
+    "package": "vsce package --allow-missing-repository"
   },
   "devDependencies": {
     "@types/node": "^18.19.0",
     "@types/vscode": "^1.75.0",
     "@vscode/vsce": "^2.24.0",
     "typescript": "^5.3.3"
+  },
+  "dependencies": {
+    "vscode-languageclient": "^8.1.0"
   }
 }

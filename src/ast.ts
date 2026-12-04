@@ -3,8 +3,8 @@
 // adapted to arrays instead of linked lists for editor tooling.
 
 export interface CrowPos {
-  line: number; // 0-based, same convention as compiler.position.Position
-  column: number; // 0-based
+  line: number; // 0-based
+  column: number; // 0-based UTF-16 code units, matching VS Code/LSP positions
 }
 
 /** A declaration name token: `fn <name>`, `var <name>: Type`, etc. */
@@ -40,6 +40,7 @@ export interface LiteralExpr extends NodeRange {
   expr: 'literal';
   literalKind: LiteralKind;
   value: string;
+  quote?: string;
 }
 
 export interface IdentExpr extends NodeRange {
@@ -106,6 +107,7 @@ export interface FieldInitExpr extends NodeRange {
 export interface StructLiteralExpr extends NodeRange {
   expr: 'struct-literal';
   typeName: Expr; // IdentExpr or MemberExpr
+  typeArguments?: TypeNode[];
   fields: FieldInitExpr[];
 }
 

@@ -5,10 +5,14 @@
 
 import {
   CrowComment, CrowDiagnostic, CrowPos, Expr, FieldInitExpr, FnDecl, FnProto, Program,
-  Stmt, TopDecl, VarDecl,
+  Stmt, StructLiteralExpr, TopDecl, VarDecl,
 } from './ast';
 import { PRIMITIVE_TYPES, Token } from './lexer';
-import { CrowType, UNKNOWN, canCast, checkAssignability, parseIntLiteral, primitiveFromName, typeFromNode, typeToString, TypeCheckOptions } from './types';
+import {
+  CrowType, INT_TYPES, UNKNOWN, canCast, checkAssignability, commonNumericType, intRange,
+  integerLiteralType, isAsciiCharLiteral, parseIntLiteral, primitiveFromName, sameType,
+  typeFromNode, typeToString,
+} from './types';
 
 export interface ParamInfo {
   name: string;
@@ -81,7 +85,14 @@ export interface Analysis {
   fnModels: Map<string, FnModel>;
   comments: CrowComment[];
   tokens: Token[];
-  settings: TypeCheckOptions;
+  settings: AnalysisSettings;
+}
+
+export interface AnalysisSettings {
+  inlineSuggestions?: boolean;
+  inlineTypeHints?: boolean;
+  argumentCountChecks?: boolean;
+  datatypeMismatchChecks?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -133,11 +144,12 @@ export function analyze(
   syntaxDiagnostics: CrowDiagnostic[],
   comments: CrowComment[],
   tokens: Token[],
-  settings: TypeCheckOptions & { argumentCountChecks?: boolean; datatypeMismatchChecks?: boolean },
+  settings: AnalysisSettings,
   maxDiagnostics: number,
 ): Analysis {
   const diagnostics: CrowDiagnostic[] = syntaxDiagnostics.slice();
   let budget = Math.max(0, maxDiagnostics - diagnostics.length);
+  const reportedTypeErrors = new Set<string>();
 
   const analysis: Analysis = {
     program,
@@ -160,6 +172,9 @@ export function analyze(
   };
 
   const typeError = (message: string, start: CrowPos, end: CrowPos): void => {
+    const key = `${start.line}:${start.column}:${end.line}:${end.column}:${message}`;
+    if (reportedTypeErrors.has(key)) return;
+    reportedTypeErrors.add(key);
     report({
       message,
       line: start.line,
@@ -175,6 +190,9 @@ export function analyze(
 
   function walkExprChecks(expr: Expr, model: FnModel | undefined): void {
     switch (expr.expr) {
+      case 'literal':
+        if (expr.literalKind === 'int') inferExpr(expr, model, expr.start);
+        break;
       case 'binary':
         walkExprChecks(expr.left, model);
         walkExprChecks(expr.right, model);
@@ -262,7 +280,7 @@ export function analyze(
       for (let i = 0; i < call.args.length && i < fnInfo.params.length; i++) {
         const arg = call.args[i];
         const argType = inferExpr(arg, model, arg.start);
-        const err = checkAssignability(fnInfo.params[i].type, argType, settings);
+        const err = checkAssignability(fnInfo.params[i].type, argType);
         if (err) {
           typeError(`argument ${i + 1} of '${fnInfo.name}': ${err}`, arg.start, arg.end);
         }
@@ -271,24 +289,63 @@ export function analyze(
   }
 
   function checkStructLiteralExpr(
-    literal: { typeName: Expr; fields: FieldInitExpr[]; start: CrowPos; end: CrowPos },
+    literal: StructLiteralExpr,
     model: FnModel | undefined,
   ): void {
     const rootName = rootIdentName(literal.typeName);
     if (rootName === undefined) return;
     const structInfo = analysis.structs.get(rootName) ?? analysis.unions.get(rootName);
     if (!structInfo) return;
-    const known = new Set(structInfo.fields.map((f) => f.name));
+    const genericTypes = new Map<string, CrowType>();
+    for (let index = 0; index < structInfo.generics.length; index++) {
+      const argument = literal.typeArguments?.[index];
+      if (argument) {
+        genericTypes.set(structInfo.generics[index], typeFromNode(argument));
+      }
+    }
+    if (structInfo.isUnion && literal.fields.length > 1) {
+      const extraField = literal.fields[1];
+      typeError(
+        `union '${structInfo.name}' can only set one field`,
+        extraField.name.start,
+        extraField.name.end,
+      );
+    }
     for (const field of literal.fields) {
-      if (!known.has(field.name.value)) {
+      const fieldInfo = structInfo.fields.find((item) => item.name === field.name.value);
+      if (!fieldInfo) {
         typeError(
           `${structInfo.isUnion ? 'union' : 'struct'} '${structInfo.name}' has no field '${field.name.value}'`,
           field.name.start,
           field.name.end,
         );
+      } else {
+        const expected = specializeType(fieldInfo.type, genericTypes);
+        const actual = inferExpr(field.value, model, field.value.start);
+        const error = checkAssignability(expected, actual);
+        if (error) {
+          typeError(
+            `field '${field.name.value}' of '${structInfo.name}': ${error}`,
+            field.value.start,
+            field.value.end,
+          );
+        }
       }
       walkExprChecks(field.value, model);
     }
+  }
+
+  function specializeType(type: CrowType, substitutions: Map<string, CrowType>): CrowType {
+    if (type.category === 'named' && type.name && substitutions.has(type.name)) {
+      return substitutions.get(type.name) ?? UNKNOWN;
+    }
+    return {
+      ...type,
+      inner: type.inner ? specializeType(type.inner, substitutions) : undefined,
+      genericArgs: type.genericArgs?.map((argument) =>
+        specializeType(argument, substitutions),
+      ),
+    };
   }
 
   function checkVarDecl(decl: VarDecl, model: FnModel | undefined, pos: CrowPos): void {
@@ -297,7 +354,7 @@ export function analyze(
         walkExprChecks(init.value, model);
         const declared = typeFromNode(init.type);
         const actual = inferExpr(init.value, model, pos);
-        const err = checkAssignability(declared, actual, settings);
+        const err = checkAssignability(declared, actual);
         if (err) {
           typeError(err, init.value.start, init.value.end);
         }
@@ -589,7 +646,7 @@ export function analyze(
           if (stmt.value) {
             walkExprChecks(stmt.value, model);
             const actual = inferExpr(stmt.value, model, stmt.value.start);
-            const err = checkAssignability(fnInfo.ret, actual, settings);
+            const err = checkAssignability(fnInfo.ret, actual, { allowResultWrap: true });
             if (err) {
               typeError(err.replace("cannot assign '", "cannot return '"), stmt.value.start, stmt.value.end);
             }
@@ -668,17 +725,104 @@ export function analyze(
     return analysis.globals.get(name);
   }
 
+  function structLiteralType(literal: StructLiteralExpr): CrowType {
+    const name = rootIdentName(literal.typeName);
+    if (name === undefined) return UNKNOWN;
+    return {
+      category: literal.typeArguments ? 'generic' : 'named',
+      name,
+      genericArgs: literal.typeArguments?.map(typeFromNode),
+    };
+  }
+
+  function foldIntegerBinary(
+    op: string,
+    left: CrowType,
+    right: CrowType,
+    resultType: CrowType,
+  ): bigint | undefined {
+    if (
+      resultType.category !== 'int' ||
+      !left.isLiteral ||
+      left.literalValue === undefined ||
+      !right.isLiteral ||
+      right.literalValue === undefined
+    ) {
+      return undefined;
+    }
+
+    const info = INT_TYPES[resultType.name ?? ''];
+    const range = resultType.name ? intRange(resultType.name) : null;
+    if (!info || !range) return undefined;
+    const bits = BigInt(info.size * 8);
+    const modulus = 1n << bits;
+    const convert = (value: bigint) => (info.signed ? value : ((value % modulus) + modulus) % modulus);
+    const a = convert(left.literalValue);
+    const b = right.literalValue;
+    const convertedRight = convert(b);
+    let value: bigint;
+
+    switch (op) {
+      case '+': value = a + convert(b); break;
+      case '-': value = a - convert(b); break;
+      case '*': value = a * convert(b); break;
+      case '/':
+        if (convertedRight === 0n) return undefined;
+        value = a / convertedRight;
+        break;
+      case '%':
+        if (convertedRight === 0n) return undefined;
+        value = a % convertedRight;
+        break;
+      case '&': value = a & convert(b); break;
+      case '|': value = a | convert(b); break;
+      case '^': value = a ^ convert(b); break;
+      case '<<':
+      case '>>':
+        if (b < 0n || b >= bits || (info.signed && a < 0n)) return undefined;
+        value = op === '<<' ? a << b : a >> b;
+        break;
+      default:
+        return undefined;
+    }
+
+    if (!info.signed) return ((value % modulus) + modulus) % modulus;
+    return value >= range[0] && value <= range[1] ? value : undefined;
+  }
+
   function inferExpr(expr: Expr, model: FnModel | undefined, pos: CrowPos): CrowType {
     switch (expr.expr) {
       case 'literal':
         switch (expr.literalKind) {
-          case 'int':
-            // A literal adapts to the target width (see typing.py can_store docstring).
-            return { category: 'int', name: undefined, isLiteral: true, literalValue: parseIntLiteral(expr.value) };
+          case 'int': {
+            const literalValue = parseIntLiteral(expr.value);
+            const name = integerLiteralType(literalValue);
+            if (
+              literalValue === undefined &&
+              !syntaxDiagnostics.some(
+                (diagnostic) =>
+                  diagnostic.line === expr.start.line &&
+                  diagnostic.column === expr.start.column,
+              )
+            ) {
+              typeError(`invalid integer '${expr.value}'`, expr.start, expr.end);
+              return UNKNOWN;
+            }
+            if (literalValue !== undefined && name === undefined) {
+              typeError(`integer '${expr.value}' is too large`, expr.start, expr.end);
+              return UNKNOWN;
+            }
+            return { category: 'int', name, isLiteral: true, literalValue };
+          }
           case 'float':
-            return { category: 'float', name: undefined, isLiteral: true };
+            return { category: 'float', name: 'f64', isLiteral: true };
           case 'string':
-            return { category: 'str', name: 'str' };
+            return {
+              category: 'str',
+              name: 'str',
+              isLiteral: true,
+              isCharLiteral: isAsciiCharLiteral(expr.value, expr.quote),
+            };
           case 'bool':
             return { category: 'bool', name: 'bool' };
           case 'null':
@@ -727,17 +871,58 @@ export function analyze(
         if (expr.isAssign) return inferExpr(expr.left, model, pos);
         const left = inferExpr(expr.left, model, pos);
         const right = inferExpr(expr.right, model, pos);
-        if (left.category === 'float' || right.category === 'float') {
-          return { category: 'float', name: left.name ?? right.name };
+        if (
+          (expr.op === '+' || expr.op === '-') &&
+          left.category === 'pointer' &&
+          right.category === 'int'
+        ) {
+          return left;
         }
-        if (left.category === 'int' && right.category === 'int') {
-          return { category: 'int', name: left.name ?? right.name };
+        if (
+          expr.op === '+' &&
+          left.category === 'int' &&
+          right.category === 'pointer'
+        ) {
+          return right;
         }
-        return UNKNOWN;
+        if (
+          expr.op === '-' &&
+          left.category === 'pointer' &&
+          right.category === 'pointer' &&
+          sameType(left, right)
+        ) {
+          return { category: 'int', name: 'i64' };
+        }
+        if (
+          (expr.op === '<<' || expr.op === '>>') &&
+          left.category === 'int'
+        ) {
+          const resultType: CrowType = left.name && ['i8', 'i16', 'u8', 'u16'].includes(left.name)
+            ? { category: 'int', name: 'i32' }
+            : left;
+          const literalValue = foldIntegerBinary(expr.op, left, right, resultType);
+          return literalValue === undefined
+            ? resultType
+            : { ...resultType, isLiteral: true, literalValue };
+        }
+        const resultType = commonNumericType(left, right);
+        const literalValue = foldIntegerBinary(expr.op, left, right, resultType);
+        return literalValue === undefined
+          ? resultType
+          : { ...resultType, isLiteral: true, literalValue };
       }
       case 'unary': {
         if (expr.op === '!') return { category: 'bool', name: 'bool' };
-        return inferExpr(expr.operand, model, pos);
+        const operand = inferExpr(expr.operand, model, pos);
+        if (
+          expr.op === '-' &&
+          operand.category === 'int' &&
+          operand.isLiteral &&
+          operand.literalValue !== undefined
+        ) {
+          return { ...operand, literalValue: -operand.literalValue };
+        }
+        return operand;
       }
       case 'postfix':
         return inferExpr(expr.operand, model, pos);
@@ -749,20 +934,26 @@ export function analyze(
         return inferExpr(expr.whenFalse, model, pos);
       }
       case 'array': {
-        if (expr.elements.length > 0) {
-          return { category: 'array', inner: inferExpr(expr.elements[0], model, pos) };
-        }
-        return { category: 'array', inner: UNKNOWN };
+        const arrayItems = expr.elements.map((item) =>
+          inferExpr(item, model, item.start),
+        );
+        return {
+          category: 'array',
+          inner: arrayItems[0] ?? UNKNOWN,
+          length: arrayItems.length,
+          isLiteral: true,
+          arrayItems,
+        };
       }
       case 'struct-literal': {
-        const name = rootIdentName(expr.typeName);
-        if (name !== undefined) return { category: 'named', name };
-        return UNKNOWN;
+        return structLiteralType(expr);
       }
       case 'new': {
-        const name = rootIdentName(expr.literal.typeName);
-        if (name !== undefined) return { category: 'named', name };
-        return UNKNOWN;
+        return {
+          category: 'pointer',
+          depth: 1,
+          inner: structLiteralType(expr.literal),
+        };
       }
       case 'sizeof':
         return { category: 'int', name: 'usize' };

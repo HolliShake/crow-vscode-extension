@@ -1,23 +1,16 @@
 // Per-document analysis cache, keyed by document URI and version.
 
 import * as vscode from 'vscode';
-import { analyze, Analysis } from './analyzer';
+import { analyze, Analysis, AnalysisSettings } from './analyzer';
 import { parseCrow } from './parser';
-import { TypeCheckOptions } from './types';
 
-export interface Settings extends TypeCheckOptions {
-  inlineSuggestions: boolean;
-  inlineTypeHints: boolean;
-  argumentCountChecks: boolean;
-  datatypeMismatchChecks: boolean;
+export interface Settings extends AnalysisSettings {
   maxDiagnostics: number;
 }
 
 export function readSettings(): Settings {
   const config = vscode.workspace.getConfiguration('crow');
   return {
-    defaultIntType: config.get<string>('defaultIntType', 'i32'),
-    defaultFloatType: config.get<string>('defaultFloatType', 'f64'),
     inlineSuggestions: config.get<boolean>('inlineSuggestions', true),
     inlineTypeHints: config.get<boolean>('inlineTypeHints', true),
     argumentCountChecks: config.get<boolean>('argumentCountChecks', true),

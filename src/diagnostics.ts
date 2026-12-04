@@ -1,6 +1,4 @@
-// Live diagnostics engine: parses every open .rv file and reports
-// syntax errors plus semantic findings (datatype mismatches, argument count
-// mismatches) with the crowc error-message style, debounced while typing.
+// Live semantic diagnostics; syntax diagnostics are published by the compiler LSP.
 
 import * as vscode from 'vscode';
 import { containsPos } from './analyzer';
@@ -15,7 +13,7 @@ export function createDiagnosticsEngine(
   reanalyzeAll: () => void;
   dispose: () => void;
 } {
-  const collection = vscode.languages.createDiagnosticCollection('crow');
+  const collection = vscode.languages.createDiagnosticCollection('crow-semantic');
   const timers = new Map<string, NodeJS.Timeout>();
   const DEBOUNCE_MS = 250;
 
@@ -31,6 +29,7 @@ export function createDiagnosticsEngine(
     const diagnostics: vscode.Diagnostic[] = [];
 
     for (const d of state.analysis.diagnostics) {
+      if (d.source === 'crowc') continue;
       const range = new vscode.Range(
         d.line,
         d.column,
