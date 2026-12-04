@@ -99,6 +99,33 @@ fn main(): i32 {
   assert.match(fields.find((field) => field.label === 'hidden').detail, /^private field:/);
 });
 
+test('Error is available as a built-in struct with field completions', () => {
+  const fields = fieldCompletions(`fn main(): i32 {
+    let failure: Error = Error {
+        |
+    };
+    return 0;
+}
+`);
+
+  assert.deepEqual(fields.map((field) => field.label).sort(), [
+    'column',
+    'file',
+    'line',
+    'message',
+  ]);
+  assert(fields.every((field) => field.detail.startsWith('public field: Error.')));
+
+  const typeItems = completions(`fn main(): i32 {
+    let failure: |Error = Error {};
+    return 0;
+}
+`);
+  const errorType = typeItems.find((item) => item.label === 'Error');
+  assert.equal(errorType.kind, completionItemKinds.Struct);
+  assert.equal(errorType.detail, 'struct Error');
+});
+
 test('struct literal completions omit initialized fields after commas', () => {
   const fields = fieldCompletions(`struct Item {
     pub first: i32;

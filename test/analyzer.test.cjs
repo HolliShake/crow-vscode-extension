@@ -37,6 +37,16 @@ fn main(): i32 {
   assert.deepEqual(diagnostics, []);
 });
 
+test('Error is globally available with its built-in fields', () => {
+  const diagnostics = semanticDiagnostics(`fn main(): i32 {
+    let failure: Error = Error { line = "not an integer" };
+    return 0;
+}
+`);
+  assert.equal(diagnostics.length, 1);
+  assert.match(diagnostics[0].message, /field 'line' of 'Error'/);
+});
+
 test('error and panic intrinsics report invalid arguments', () => {
   const diagnostics = semanticDiagnostics(`fn main(): i32 {
     let failure: Error = error(1);

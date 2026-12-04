@@ -156,7 +156,7 @@ export function analyze(
     program,
     diagnostics,
     functions: new Map(),
-    structs: new Map(),
+    structs: new Map([['Error', generatedErrorStruct()]]),
     unions: new Map(),
     globals: new Map(),
     fnModels: new Map(),
@@ -1168,12 +1168,7 @@ export function structOfType(analysis: Analysis, type: CrowType): StructInfo | u
   const declared = analysis.structs.get(type.name ?? '') ?? analysis.unions.get(type.name ?? '');
   if (declared) return declared;
   if (type.name === 'Error') {
-    return generatedStruct('Error', [
-      generatedField('file', primitiveFromName('str')),
-      generatedField('message', primitiveFromName('str')),
-      generatedField('line', primitiveFromName('i32')),
-      generatedField('column', primitiveFromName('i32')),
-    ], [generatedMethod('Error', 'free', primitiveFromName('void'))]);
+    return generatedErrorStruct();
   }
   if (type.name?.startsWith('_result')) {
     const resultTypeName = type.name.startsWith('_result_')
@@ -1228,6 +1223,15 @@ function generatedStruct(
     start: pos,
     end: pos,
   };
+}
+
+function generatedErrorStruct(): StructInfo {
+  return generatedStruct('Error', [
+    generatedField('file', primitiveFromName('str')),
+    generatedField('message', primitiveFromName('str')),
+    generatedField('line', primitiveFromName('i32')),
+    generatedField('column', primitiveFromName('i32')),
+  ], [generatedMethod('Error', 'free', primitiveFromName('void'))]);
 }
 
 function generatedField(name: string, type: CrowType): FieldInfo {
