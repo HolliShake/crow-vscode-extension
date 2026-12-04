@@ -1,30 +1,48 @@
-# Crow Language Support for VS Code
+<p align="center">
+  <img src="crow.png" alt="Crow logo" width="128">
+</p>
 
-![Crow logo](crow.png)
+<h1 align="center">Crow Language Support for VS Code</h1>
 
-Language support for the [Crow](https://crow-lang.dev) programming language (the `crowc` compiler). Syntax diagnostics come from the compiler's Python LSP; TypeScript editor tooling supplies completions, hover, inlay hints, and semantic type diagnostics.
+<p align="center">
+  Language support for the <a href="https://crow-lang.dev">Crow</a> programming language and the <code>crowc</code> compiler.
+</p>
+
+Syntax diagnostics come from the compiler's Python language server. TypeScript editor tooling provides completions, hover information, inlay hints, and semantic type diagnostics.
 
 ## Features
 
-1. **Code completion** — context-aware suggestions, including keywords, snippets, scope symbols, and struct fields/methods after `.`. Press `Ctrl+Space` to invoke suggestions manually.
-2. **Parameter-name hints** — inlay hints at call sites:
-   ```crow
-   add(a: 1, b: 2)   // `a:` and `b:` shown inline
-   ```
-3. **Type hints** — inlay hints show the compiler-selected literal type when it differs from the declared type (`var x: f64 = 10` shows `: i32` on the `10`; large integers use `i64` or `u64`), and hover always shows declared types.
-4. **Datatype mismatch detection** — flags assignments and call arguments whose types clearly clash (e.g. `var x: i32 = "text"`), using crowc-style error messages. Cast expressions (`expr as Type`) are validated against the compiler's `can_cast` matrix: arithmetic ↔ arithmetic, pointer ↔ pointer, pointer ↔ integral — anything else (e.g. `f as Point`) reports `invalid cast from ... to ...`. The compatibility rules are a faithful port of the compiler's `typing.py`:
-   - integers: signed→unsigned is rejected, and any assignment that would truncate magnitude bits is rejected (`i64` → `i32` errors, `i32` → `i64` is fine, `u8` → `i8` errors);
-   - integers: literal ranges are checked exactly with arbitrary-precision integers; integer literals have the same default `i32` / `i64` / `u64` selection as the compiler;
-   - floats: an integer wider than the float's precision (24 bits for `f32`, 53 for `f64`) is rejected because it is not stored exactly;
-   - pointers: pointees must match exactly; `*void` accepts any pointer; `void*` converts to object pointers; `str` ↔ `*char` are interchangeable;
-   - literals and `null` follow the compiler's destination adaptation rules (an integer literal must still fit, e.g. `200` fails for `i8`);
-5. **Argument count mismatch detection** — flags calls with the wrong number of arguments, including `at least N` for variadic C prototypes.
-6. **More**
-   - **Hover documentation**: rich Markdown docs for functions (signature + parameters + return type), structs/unions (fields + methods), variables, primitive types and keywords — with doc comments (`//` lines directly above a declaration, `///` preferred) rendered in the popup.
-   - **Signature help** while typing call arguments (`(` and `,` triggers).
-   - **Document outline** (functions, structs with fields/methods, unions, variables).
-   - **Live diagnostics** with error recovery: a broken file still reports all its errors and keeps providing completions for the intact parts.
-   - Syntax highlighting via a TextMate grammar; bracket/comment/auto-indent rules.
+### Code completion
+
+Context-aware suggestions for keywords, snippets, in-scope symbols, builtin types, and struct fields and methods. Member suggestions appear after `.`, or invoke completion manually with `Ctrl+Space`.
+
+### Inlay hints
+
+Parameter-name hints at call sites:
+
+```crow
+add(a: 1, b: 2) // Shows parameter names inline
+```
+
+Literal type hints show the compiler-selected type when it differs from the declared type. For example, `var x: f64 = 10` shows `: i32` beside `10`; large integers use `i64` or `u64`. Hover information continues to show declared types.
+
+### Diagnostics
+
+- **Datatype mismatches:** Flags incompatible assignments and call arguments with crowc-style messages. Cast expressions (`expr as Type`) follow the compiler's `can_cast` rules: arithmetic-to-arithmetic, pointer-to-pointer, and pointer-to-integral conversions are supported; other casts (such as `f as Point`) are reported as invalid.
+  - Signed-to-unsigned integer assignments are rejected, as are assignments that truncate magnitude bits (`i64` to `i32`, `u8` to `i8`). Widening (`i32` to `i64`) is allowed.
+  - Integer literal ranges are checked exactly, using arbitrary-precision integers and the compiler's default `i32` / `i64` / `u64` selection.
+  - Integers that exceed a float's precision (24 bits for `f32`, 53 for `f64`) are rejected when they cannot be represented exactly.
+  - Pointer pointees must match. `*void` accepts any pointer, `void*` converts to object pointers, and `str` and `*char` are interchangeable.
+  - Literals and `null` follow the compiler's destination adaptation rules; for example, `200` does not fit in `i8`.
+- **Argument counts:** Detects calls with too few or too many arguments, including `at least N` for variadic C prototypes.
+- **Live syntax diagnostics:** Error recovery reports multiple problems in broken files while preserving editor features for intact code.
+
+### Editor tools
+
+- **Hover documentation:** Markdown documentation for functions, structs, unions, variables, primitive types, and keywords. Doc comments directly above declarations are shown in the popup; `///` comments are preferred.
+- **Signature help:** Shows the active parameter while typing call arguments (`(` and `,` trigger it).
+- **Document outline:** Lists functions, structs and their fields/methods, unions, and variables.
+- **Syntax support:** TextMate highlighting plus bracket, comment, and auto-indent rules.
 
 ## Installation
 
@@ -39,7 +57,8 @@ and, if needed, `crow.lsp.pythonPath` to the Python 3 executable.
 code --install-extension crow-lang-support-0.1.10.vsix
 ```
 
-or in VS Code: *Extensions view → ⋯ → Install from VSIX…*
+Or in VS Code, open the **Extensions** view, select **⋯**, then choose
+**Install from VSIX...**.
 
 ### From source
 
@@ -49,57 +68,63 @@ npm run compile
 npx vsce package --allow-missing-repository
 ```
 
-Then install the generated `.vsix`, or press `F5` in VS Code to launch a development host.
+Then install the generated `.vsix`, or press `F5` in VS Code to launch a
+development host.
 
 ## Usage
 
 Open any `.rv` file. The extension activates automatically.
 
 | Trigger | Result |
-| --- | --- |
-| Hover a name | Signature, type and doc-comment popup |
-| Type `.` or press `Ctrl+Space` | Context-aware completion suggestions, including fields/methods after member access |
-| Type `:` after a name | Builtin types + your structs/unions |
-| Type `(` in a call | Signature help with active parameter |
-| Type any identifier | Keywords, snippets, and in-scope symbols |
+|:--|:--|
+| Hover over a name | Signature, type, and doc-comment popup |
+| Type `.` or press `Ctrl+Space` | Context-aware completions, including fields and methods after member access |
+| Type `:` after a name | Builtin types and your structs/unions |
+| Type `(` or `,` in a call | Signature help with the active parameter |
+| Type an identifier | Keywords, snippets, and in-scope symbols |
 
 ## Settings
 
 | Setting | Default | Description |
-| --- | --- | --- |
-| `crow.lsp.compilerRoot` | auto-detected | CROWC repository root containing `compiler/lsp.py` |
+|:--|:--|:--|
+| `crow.lsp.compilerRoot` | Auto-detected | CROWC repository root containing `compiler/lsp.py` |
 | `crow.lsp.pythonPath` | `python3` (`python` on Windows) | Python executable for the compiler LSP |
-| `crow.maxDiagnostics` | `200` | Cap per file |
+| `crow.maxDiagnostics` | `200` | Maximum diagnostics per file |
 | `crow.inlineSuggestions` | `true` | Parameter-name inlay hints |
 | `crow.inlineTypeHints` | `true` | Literal-type inlay hints |
-| `crow.argumentCountChecks` | `true` | Call arity diagnostics |
-| `crow.datatypeMismatchChecks` | `true` | Assignment/argument type diagnostics |
+| `crow.argumentCountChecks` | `true` | Call argument-count diagnostics |
+| `crow.datatypeMismatchChecks` | `true` | Assignment and argument type diagnostics |
 
 ## Notes on fidelity
 
 The compiler LSP is the source of truth for syntax diagnostics. The local
 TypeScript parser supplies the AST used by editor features and follows the
-compiler grammar:
-`fn` / `struct` / `union` / `include` / `import` declarations, generics (`struct Name<T>`), pointer (`*T`), array (`[N]T`) and result (`!T`) types, `if/else`, `switch/case/default`, `for/while/do-while`, struct literals (`Type { field = value }`), `new Type { ... }`, and C prototypes inside `include "h" { ... }` blocks.
+compiler grammar, including:
 
-Block-level declarations accept `let` and `const`, matching the compiler; `var`
-is accepted for top-level declarations and `for` initializers where supported.
+- Declarations: `fn`, `struct`, `union`, `include`, and `import`
+- Types: generics (`struct Name<T>`), pointers (`*T`), arrays (`[N]T`), and results (`!T`)
+- Control flow: `if/else`, `switch/case/default`, `for`, `while`, and `do-while`
+- Struct literals (`Type { field = value }`), `new Type { ... }`, and C prototypes inside `include "h" { ... }` blocks
+
+Block-level declarations accept `let` and `const`, matching the compiler.
+`var` is accepted for top-level declarations and `for` initializers where
+supported.
 
 ## Project layout
 
-```
+```text
 src/
-  lexer.ts       tokenizer (port of the scanner in parser.py)
-  parser.ts      recovery parser supplying the editor AST
-  ast.ts         AST node definitions
-  types.ts       type model + assignability checks
-  analyzer.ts    symbol table, scopes, type inference, semantic diagnostics
-  hover.ts       hover documentation (feature: hover docs)
-  completion.ts  auto completion (feature 2)
-  inlay.ts       inline suggestions + type hints (features 1 & 3)
-  signature.ts   signature help
-  symbols.ts     document outline
-  diagnostics.ts local semantic diagnostics (features 4 & 5)
-  store.ts       per-document analysis cache
-  extension.ts   LSP client, activation & provider wiring
+|-- lexer.ts       Tokenizer (port of the scanner in parser.py)
+|-- parser.ts      Recovery parser supplying the editor AST
+|-- ast.ts         AST node definitions
+|-- types.ts       Type model and assignability checks
+|-- analyzer.ts    Symbol table, scopes, type inference, and diagnostics
+|-- hover.ts       Hover documentation
+|-- completion.ts  Code completion
+|-- inlay.ts       Parameter-name and type hints
+|-- signature.ts   Signature help
+|-- symbols.ts     Document outline
+|-- diagnostics.ts Local semantic diagnostics
+|-- store.ts       Per-document analysis cache
+`-- extension.ts   LSP client, activation, and provider wiring
 ```
