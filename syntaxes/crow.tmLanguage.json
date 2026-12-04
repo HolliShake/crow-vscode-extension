@@ -1,0 +1,144 @@
+{
+  "name": "Crow",
+  "scopeName": "source.crow",
+  "fileTypes": ["crow", "crowc"],
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#strings" },
+    { "include": "#numbers" },
+    { "include": "#keywords" },
+    { "include": "#types" },
+    { "include": "#function-call" },
+    { "include": "#struct-literal" },
+    { "include": "#operators" },
+    { "include": "#identifiers" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.double-slash.crow",
+          "match": "//.*$"
+        },
+        {
+          "name": "comment.block.crow",
+          "begin": "/\\*",
+          "end": "\\*/",
+          "patterns": [{ "include": "#comments" }]
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.crow",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [
+            {
+              "name": "constant.character.escape.crow",
+              "match": "\\\\(u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}|[ntr0\\\\'\"x])"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.single.crow",
+          "begin": "'",
+          "end": "'",
+          "patterns": [
+            {
+              "name": "constant.character.escape.crow",
+              "match": "\\\\(u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}|[ntr0\\\\'\"x])"
+            }
+          ]
+        }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "name": "constant.numeric.hex.crow",
+          "match": "\\b0[xX][0-9a-fA-F_]+\\b"
+        },
+        {
+          "name": "constant.numeric.binary.crow",
+          "match": "\\b0[bB][01_]+\\b"
+        },
+        {
+          "name": "constant.numeric.octal.crow",
+          "match": "\\b0[oO][0-7_]+\\b"
+        },
+        {
+          "name": "constant.numeric.float.crow",
+          "match": "\\b\\d[\\d_]*(\\.[\\d_]+)?([eE][+-]?\\d+)?\\b"
+        }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "keyword.control.import.crow",
+          "match": "\\b(import|include|as)\\b"
+        },
+        {
+          "name": "keyword.control.flow.crow",
+          "match": "\\b(if|else|switch|case|default|for|while|do|continue|break|return)\\b"
+        },
+        {
+          "name": "storage.modifier.crow",
+          "match": "\\b(pub)\\b"
+        },
+        {
+          "name": "storage.type.crow",
+          "match": "\\b(struct|union|fn|var|let|const|new|sizeof|dynamic|initializer)\\b"
+        },
+        {
+          "name": "constant.language.crow",
+          "match": "\\b(true|false|null)\\b"
+        }
+      ]
+    },
+    "types": {
+      "name": "support.type.primitive.crow",
+      "match": "\\b(i8|i16|i32|i64|u8|u16|u32|u64|usize|f32|f64|bool|char|str|void)\\b"
+    },
+    "function-call": {
+      "match": "([A-Za-z_][A-Za-z0-9_]*)\\s*(\\()",
+      "captures": {
+        "1": {
+          "name": "entity.name.function.crow"
+        },
+        "2": {
+          "name": "punctuation.parenthesis.open.crow"
+        }
+      }
+    },
+    "struct-literal": {
+      "match": "([A-Za-z_][A-Za-z0-9_]*)\\s*(\\{)",
+      "captures": {
+        "1": {
+          "name": "entity.name.type.crow"
+        },
+        "2": {
+          "name": "punctuation.brace.open.crow"
+        }
+      }
+    },
+    "operators": {
+      "name": "keyword.operator.crow",
+      "match": "(\\.{3}|<<=|>>=|==|!=|<=|>=|&&|\\|\\||->|=>|\\+=|-=|\\*=|/=|%=|&=|\\|=|\\^=|<<|>>|\\+\\+|--|[-+*/%<>=!&|^~?:.,;])"
+    },
+    "identifiers": {
+      "patterns": [
+        {
+          "name": "entity.name.type.crow",
+          "match": "\\b([A-Z][A-Za-z0-9_]*)\\b"
+        },
+        {
+          "name": "variable.other.crow",
+          "match": "\\b[a-z_][A-Za-z0-9_]*\\b"
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,104 @@
+{
+  "name": "crow-lang-support",
+  "displayName": "Crow Language Support",
+  "description": "Language support for the Crow language (crowc compiler): inline suggestions, auto completion, type hints, datatype & argument-count mismatch detection, and hover documentation.",
+  "version": "0.1.4",
+  "publisher": "crowc",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.75.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "keywords": [
+    "crow",
+    "crowc",
+    "systems language"
+  ],
+  "activationEvents": [],
+  "main": "./out/extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "crow",
+        "aliases": [
+          "Crow",
+          "crow"
+        ],
+        "extensions": [
+          ".rv"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "crow",
+        "scopeName": "source.crow",
+        "path": "./syntaxes/crow.tmLanguage.json"
+      }
+    ],
+    "configuration": {
+      "title": "Crow",
+      "properties": {
+        "crow.defaultIntType": {
+          "type": "string",
+          "enum": [
+            "i8",
+            "i16",
+            "i32",
+            "i64"
+          ],
+          "default": "i32",
+          "description": "Integer type assumed for integer literals when computing type hints and datatype mismatches."
+        },
+        "crow.defaultFloatType": {
+          "type": "string",
+          "enum": [
+            "f32",
+            "f64"
+          ],
+          "default": "f64",
+          "description": "Float type assumed for floating-point literals when computing type hints and datatype mismatches."
+        },
+        "crow.maxDiagnostics": {
+          "type": "number",
+          "default": 200,
+          "description": "Maximum number of diagnostics reported per file."
+        },
+        "crow.inlineSuggestions": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show inline parameter-name suggestions at call sites."
+        },
+        "crow.inlineTypeHints": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show inline type hints for literals in variable initializers."
+        },
+        "crow.argumentCountChecks": {
+          "type": "boolean",
+          "default": true,
+          "description": "Detect calls with the wrong number of arguments."
+        },
+        "crow.datatypeMismatchChecks": {
+          "type": "boolean",
+          "default": true,
+          "description": "Detect datatype mismatches in variable initializers and call arguments."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "package": "vsce package --no-dependencies --allow-missing-repository"
+  },
+  "devDependencies": {
+    "@types/node": "^18.19.0",
+    "@types/vscode": "^1.75.0",
+    "@vscode/vsce": "^2.24.0",
+    "typescript": "^5.3.3"
+  }
+}

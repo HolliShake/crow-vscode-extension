@@ -1,0 +1,366 @@
+// Context-aware auto completion:
+//  - keywords & snippets (top-level vs statement context)
+//  - scope symbols (locals, params, globals, functions, structs)
+//  - struct fields and methods after `.`
+//  - builtin types in type positions and after `new`
+
+import * as vscode from 'vscode';
+import {
+  Analysis, FnInfo, fnModelAt, ResolvedSymbol, resolveSymbol, StructInfo, VarInfo, visibleLocals,
+} from './analyzer';
+import { CrowPos } from './ast';
+import { PRIMITIVE_DOCS } from './builtins';
+import { buildFnSignature } from './hover';
+import { Token } from './lexer';
+import { DocState } from './store';
+import { typeToString } from './types';
+import { containsPos } from './analyzer';
+
+const TOP_LEVEL_KEYWORDS = ['import', 'include', 'pub', 'struct', 'union', 'fn', 'var', 'const'];
+const STATEMENT_KEYWORDS = [
+  'var', 'let', 'const', 'if', 'else', 'switch', 'case', 'default', 'for', 'while', 'do',
+  'continue', 'break', 'return', 'new', 'sizeof', 'true', 'false', 'null',
+];
+
+const SNIPPET_ITEMS: vscode.CompletionItem[] = [
+  snippet('fn', 'fn ${1:name}(${2:a: i32}): ${3:void} {\n\t$0\n}', 'Function template'),
+  snippet('pub fn', 'pub fn ${1:name}(${2:a: i32}): ${3:void} {\n\t$0\n}', 'Public function template'),
+  snippet('struct', 'struct ${1:Name} {\n\t${2:field}: ${3:i32};\n}', 'Struct template'),
+  snippet('pub struct', 'pub struct ${1:Name} {\n\tpub ${2:field}: ${3:i32};\n}', 'Public struct template'),
+  snippet('union', 'union ${1:Name} {\n\t${2:field}: ${3:i32};\n}', 'Union template'),
+  snippet('if', 'if (${1:cond}) {\n\t$0\n}', 'if statement'),
+  snippet('ifelse', 'if (${1:cond}) {\n\t$0\n} else {\n\t\n}', 'if / else statement'),
+  snippet('for', 'for (${1:let i: i32 = 0}; ${2:i < n}; ${3:i += 1}) {\n\t$0\n}', 'for loop'),
+  snippet('while', 'while (${1:cond}) {\n\t$0\n}', 'while loop'),
+  snippet('dowhile', 'do {\n\t$0\n} while (${1:cond});', 'do-while loop'),
+  snippet('switch', 'switch (${1:value}) {\n\tcase ${2:x}:\n\t\t$0\n\tdefault:\n\t\t\n}', 'switch statement'),
+  snippet('include', 'include "${1:header.h}" {\n\tfn ${2:name}(${3:param: i32}): ${4:i32};\n}', 'C include block'),
+  snippet('import', 'import "${1:module}" as ${2:m};', 'Module import'),
+  snippet('var', 'var ${1:name}: ${2:i32} = ${3:0};', 'Variable declaration'),
+];
+
+function snippet(label: string, body: string, detail: string): vscode.CompletionItem {
+  const item = new vscode.CompletionItem(label, vscode.CompletionItemKind.Snippet);
+  item.insertText = new vscode.SnippetString(body);
+  item.detail = detail;
+  item.sortText = `0_${label}`;
+  return item;
+}
+
+const PRIMITIVE_COMPLETIONS: vscode.CompletionItem[] = Object.keys(PRIMITIVE_DOCS).map((name) => {
+  const item = new vscode.CompletionItem(name, vscode.CompletionItemKind.Keyword);
+  item.detail = `builtin type`;
+  item.documentation = new vscode.MarkdownString(PRIMITIVE_DOCS[name].summary);
+  item.kind = vscode.CompletionItemKind.TypeParameter;
+  item.sortText = `1_${name}`;
+  return item;
+});
+
+function fnCompletion(fn: FnInfo): vscode.CompletionItem {
+  const item = new vscode.CompletionItem(fn.name, vscode.CompletionItemKind.Function);
+  item.detail = buildFnSignature(fn);
+  const params = fn.params.map((p, i) => `\${${i + 1}:${p.name}}`).join(', ');
+  item.insertText = new vscode.SnippetString(`${fn.name}(${params})`);
+  if (fn.doc.length > 0) {
+    item.documentation = new vscode.MarkdownString(fn.doc.join('\n\n'));
+  }
+  item.sortText = `1_${fn.name}`;
+  return item;
+}
+
+function varCompletion(v: VarInfo, useSnippetParams: boolean): vscode.CompletionItem {
+  const item = new vscode.CompletionItem(v.name, vscode.CompletionItemKind.Variable);
+  item.detail = `${v.kind} ${v.name}: ${typeToString(v.type)}`;
+  if (v.doc.length > 0) {
+    item.documentation = new vscode.MarkdownString(v.doc.join('\n\n'));
+  }
+  item.sortText = `1_${v.name}`;
+  void useSnippetParams;
+  return item;
+}
+
+function structCompletion(s: StructInfo): vscode.CompletionItem {
+  const item = new vscode.CompletionItem(
+    s.name,
+    s.isUnion ? vscode.CompletionItemKind.Enum : vscode.CompletionItemKind.Struct,
+  );
+  item.detail = `${s.isUnion ? 'union' : 'struct'} ${s.name}${s.generics.length ? `<${s.generics.join(', ')}>` : ''}`;
+  if (s.doc.length > 0) {
+    item.documentation = new vscode.MarkdownString(s.doc.join('\n\n'));
+  }
+  item.sortText = `1_${s.name}`;
+  return item;
+}
+
+/** Is the cursor inside a string literal? */
+function insideString(tokens: Token[], idx: number, line: number, column: number): boolean {
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i];
+    if (t.type === 'eof') break;
+    if (
+      t.type === 'str' &&
+      (line > t.start.line || (line === t.start.line && column >= t.start.column)) &&
+      (line < t.end.line || (line === t.end.line && column <= t.end.column))
+    ) {
+      return i !== idx; // the token itself may be partially typed
+    }
+  }
+  return false;
+}
+
+function prevSignificantToken(tokens: Token[], idx: number): Token | undefined {
+  return idx > 0 ? tokens[idx - 1] : undefined;
+}
+
+function tokenIndexAt(tokens: Token[], line: number, column: number): number {
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i];
+    if (t.type === 'eof') break; // fall through to the between-tokens fallback
+    if (
+      (line > t.start.line || (line === t.start.line && column >= t.start.column)) &&
+      (line < t.end.line || (line === t.end.line && column < t.end.column))
+    ) {
+      return i;
+    }
+  }
+  // between tokens: use the last token starting before the position
+  let best = -1;
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i];
+    if (t.type === 'eof') break;
+    if (t.start.line < line || (t.start.line === line && t.start.column <= column)) best = i;
+    else break;
+  }
+  return best;
+}
+
+export function completionsAt(
+  state: DocState,
+  document: vscode.TextDocument,
+  position: vscode.Position,
+): vscode.CompletionItem[] {
+  const analysis = state.analysis;
+  const line = position.line;
+  const column = position.character;
+  const pos: CrowPos = { line, column };
+  const tokens = analysis.tokens;
+  const idx = tokenIndexAt(tokens, line, column);
+  if (idx < 0) return [];
+
+  if (insideString(tokens, idx, line, column)) return [];
+
+  const token = tokens[idx];
+  const prev = prevSignificantToken(tokens, idx);
+  const model = fnModelAt(analysis, pos);
+  const items: vscode.CompletionItem[] = [];
+
+  // -- member access after `.` ---------------------------------------------
+  if (token.type === 'sym' && token.value === '.') {
+    return memberCompletions(analysis, tokens, idx, pos, model);
+  }
+  // cursor sits right after the dot (e.g. `p.|;` at a token boundary)
+  if (prev && prev.type === 'sym' && prev.value === '.') {
+    return memberCompletions(analysis, tokens, idx - 1, pos, model);
+  }
+  // typing `a.f<cursor>` — token is an idn right after a dot
+  if (token.type === 'idn' && prevSignificantToken(tokens, idx)?.value === '.') {
+    const memberItems = memberCompletions(analysis, tokens, idx - 1, pos, model);
+    const prefix = token.value;
+    return memberItems.filter((item) => item.label.toString().startsWith(prefix));
+  }
+
+  // -- type position: after `:` `*` `<` `[` or `new` ------------------------
+  // The context token is the token the cursor stands after.
+  const contextToken =
+    token.end.line < line || (token.end.line === line && token.end.column <= column)
+      ? token
+      : prev;
+  if (contextToken) {
+    if (
+      (contextToken.type === 'sym' && (contextToken.value === ':' || contextToken.value === '*' || contextToken.value === '<' || contextToken.value === '[')) ||
+      (contextToken.type === 'key' && (contextToken.value === 'new' || contextToken.value === 'case' || contextToken.value === 'as'))
+    ) {
+      if (contextToken.value !== ':' || !inTernaryOrBranchContext(tokens, idx)) {
+        return typeCompletions(analysis, model !== undefined && insideFunctionBody(analysis, pos));
+      }
+    }
+    if (contextToken.type === 'sym' && contextToken.value === ',' && isGenericArgumentList(tokens, idx)) {
+      return typeCompletions(analysis, false);
+    }
+  }
+
+  // -- general context -------------------------------------------------------
+  const isTopLevel = model === undefined || !insideFunctionBody(analysis, pos);
+
+  for (const s of SNIPPET_ITEMS) {
+    if (isTopLevel) {
+      if (['fn', 'pub fn', 'struct', 'pub struct', 'union', 'include', 'import', 'var'].includes(s.label.toString())) {
+        items.push(s);
+      }
+    } else {
+      if (!['include', 'import'].includes(s.label.toString())) {
+        items.push(s);
+      }
+    }
+  }
+
+  const keywords = isTopLevel ? TOP_LEVEL_KEYWORDS : STATEMENT_KEYWORDS;
+  for (const kw of keywords) {
+    const item = new vscode.CompletionItem(kw, vscode.CompletionItemKind.Keyword);
+    item.sortText = `0_${kw}`;
+    items.push(item);
+  }
+
+  // builtin types are always valid (type annotations inside declarations)
+  items.push(...PRIMITIVE_COMPLETIONS.map((p) => cloneItem(p)));
+
+  // scope symbols
+  if (model) {
+    for (const local of visibleLocals(model, pos)) {
+      items.push(varCompletion(local, false));
+    }
+    for (const [, fn] of analysis.fnModels) {
+      if (!fn.fn.isMethod) items.push(fnCompletion(fn.fn));
+    }
+  } else {
+    for (const [, fn] of analysis.functions) {
+      items.push(fnCompletion(fn));
+    }
+    for (const [, g] of analysis.globals) {
+      items.push(varCompletion(g, false));
+    }
+  }
+  for (const [, s] of analysis.structs) items.push(structCompletion(s));
+  for (const [, u] of analysis.unions) items.push(structCompletion(u));
+
+  return items;
+}
+
+function cloneItem(item: vscode.CompletionItem): vscode.CompletionItem {
+  const copy = new vscode.CompletionItem(item.label, item.kind);
+  copy.detail = item.detail;
+  copy.documentation = item.documentation;
+  copy.insertText = item.insertText;
+  copy.sortText = item.sortText;
+  return copy;
+}
+
+function insideFunctionBody(analysis: Analysis, pos: CrowPos): boolean {
+  const model = fnModelAt(analysis, pos);
+  if (!model) return false;
+  const fn = model.fn.node;
+  return containsPos(fn.start, fn.end, pos);
+}
+
+function inTernaryOrBranchContext(_tokens: Token[], _idx: number): boolean {
+  // Conservative: `:` rarely opens a type position directly after case labels.
+  return false;
+}
+
+function isGenericArgumentList(tokens: Token[], idx: number): boolean {
+  // `<Type,` — look back for a `<` before any `(` or `;`
+  for (let i = idx - 1; i >= 0 && i > idx - 32; i--) {
+    const t = tokens[i];
+    if (t.type !== 'sym') continue;
+    if (t.value === '<') return true;
+    if (t.value === '(' || t.value === ';' || t.value === '{') return false;
+  }
+  return false;
+}
+
+function typeCompletions(analysis: Analysis, _inFunction: boolean): vscode.CompletionItem[] {
+  const items: vscode.CompletionItem[] = [];
+  for (const p of PRIMITIVE_COMPLETIONS) items.push(cloneItem(p));
+  for (const [, s] of analysis.structs) items.push(structCompletion(s));
+  for (const [, u] of analysis.unions) items.push(structCompletion(u));
+  const constItem = new vscode.CompletionItem('const', vscode.CompletionItemKind.Keyword);
+  items.push(constItem);
+  return items;
+}
+
+function memberCompletions(
+  analysis: Analysis,
+  tokens: Token[],
+  dotIdx: number,
+  pos: CrowPos,
+  model: ReturnType<typeof fnModelAt>,
+): vscode.CompletionItem[] {
+  // Collect the chain before the dot: idn (. idn)*
+  const segments: string[] = [];
+  let i = dotIdx - 1;
+  let expectIdent = true;
+  while (i >= 0) {
+    const t = tokens[i];
+    if (expectIdent && t.type === 'idn') {
+      segments.unshift(t.value);
+      expectIdent = false;
+      i -= 1;
+      continue;
+    }
+    if (!expectIdent && t.type === 'sym' && t.value === '.') {
+      expectIdent = true;
+      i -= 1;
+      continue;
+    }
+    break;
+  }
+  if (segments.length === 0) return [];
+
+  const root = resolveSymbol(analysis, segments[0], model, pos);
+  if (!root) return [];
+  return memberItemsOf(analysis, root, segments.slice(1));
+}
+
+function memberItemsOf(
+  analysis: Analysis,
+  root: ResolvedSymbol,
+  remaining: string[],
+): vscode.CompletionItem[] {
+  let struct: StructInfo | undefined;
+  if (root.kind === 'var') {
+    struct = structOfType(analysis, root.info.type);
+  } else if (root.kind === 'struct') {
+    struct = root.info;
+  }
+  if (!struct) return [];
+
+  for (const seg of remaining) {
+    const field = struct.fields.find((f) => f.name === seg);
+    if (field) {
+      struct = structOfType(analysis, field.type);
+    } else {
+      return [];
+    }
+    if (!struct) return [];
+  }
+
+  const items: vscode.CompletionItem[] = [];
+  for (const field of struct.fields) {
+    const item = new vscode.CompletionItem(field.name, vscode.CompletionItemKind.Field);
+    item.detail = `${struct.name}.${field.name}: ${typeToString(field.type)}`;
+    item.sortText = `1_${field.name}`;
+    items.push(item);
+  }
+  for (const method of struct.methods) {
+    const item = new vscode.CompletionItem(method.name, vscode.CompletionItemKind.Method);
+    item.detail = buildFnSignature(method);
+    const params = method.params.map((p, j) => `\${${j + 1}:${p.name}}`).join(', ');
+    item.insertText = new vscode.SnippetString(`${method.name}(${params})`);
+    item.sortText = `1_${method.name}`;
+    items.push(item);
+  }
+  return items;
+}
+
+function structOfType(
+  analysis: Analysis,
+  type: { category: string; name?: string; inner?: unknown },
+): StructInfo | undefined {
+  if (type.category === 'named' || type.category === 'generic') {
+    return analysis.structs.get(type.name ?? '') ?? analysis.unions.get(type.name ?? '');
+  }
+  if (type.category === 'pointer' && typeof type.inner === 'object') {
+    return structOfType(analysis, type.inner as { category: string; name?: string });
+  }
+  return undefined;
+}
