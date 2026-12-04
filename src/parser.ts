@@ -10,7 +10,7 @@ import {
   Stmt, StructDecl, StructLiteralExpr, StructMember, SwitchCase, SwitchStmt, TopDecl,
   TypeNode, UnionDecl, VarDecl, VarInit, WhileStmt, NameToken,
 } from './ast';
-import { Token, TokenType, tokenize } from './lexer';
+import { KEYWORD, PRIMITIVE_TYPES, Token, TokenType, tokenize } from './lexer';
 
 export class ParseError extends Error {
   constructor(
@@ -32,15 +32,12 @@ const TOKEN_TYPE_NAMES: Record<string, string> = {
   eof: 'end of file',
 };
 
-const TYPE_KEYWORDS: ReadonlySet<string> = new Set([
-  'i8', 'i16', 'i32', 'i64', 'u8', 'u16', 'u32', 'u64', 'usize',
-  'f32', 'f64', 'bool', 'char', 'str', 'void',
-]);
+type VariableKeyword = typeof KEYWORD.VAR | typeof KEYWORD.LET | typeof KEYWORD.CONST;
 
-const DECL_KEYWORDS: ReadonlyMap<string, 'var' | 'let' | 'const'> = new Map([
-  ['var', 'var'],
-  ['let', 'let'],
-  ['const', 'const'],
+const DECL_KEYWORDS: ReadonlyMap<string, VariableKeyword> = new Map([
+  [KEYWORD.VAR, KEYWORD.VAR],
+  [KEYWORD.LET, KEYWORD.LET],
+  [KEYWORD.CONST, KEYWORD.CONST],
 ]);
 
 const UNARY_OPERATORS = new Set(['!', '+', '++', '-', '--']);
@@ -49,9 +46,11 @@ const POSTFIX_OPERATORS = new Set(['++', '--']);
 const ASSIGN_OPS = ['=', '*=', '/=', '%=', '+=', '-=', '<<=', '>>=', '&=', '|=', '^='];
 
 // Keywords that start a fresh statement; used to resynchronize after errors.
-const STATEMENT_STARTERS = new Set([
-  'fn', 'struct', 'union', 'pub', 'import', 'include', 'var', 'const', 'let',
-  'if', 'switch', 'for', 'while', 'do', 'return', 'break', 'continue', 'case', 'default',
+const STATEMENT_STARTERS: ReadonlySet<string> = new Set([
+  KEYWORD.FN, KEYWORD.STRUCT, KEYWORD.UNION, KEYWORD.PUB, KEYWORD.IMPORT, KEYWORD.INCLUDE,
+  KEYWORD.VAR, KEYWORD.CONST, KEYWORD.LET, KEYWORD.IF, KEYWORD.SWITCH, KEYWORD.FOR,
+  KEYWORD.WHILE, KEYWORD.DO, KEYWORD.RETURN, KEYWORD.BREAK, KEYWORD.CONTINUE,
+  KEYWORD.CASE, KEYWORD.DEFAULT,
 ]);
 
 export interface ParseResult {
@@ -263,13 +262,13 @@ class Parser {
   }
 
   private parseTopLevelStatement(): TopDecl | null {
-    if (this.check('import')) return this.parseImportStatement();
-    if (this.check('include')) return this.parseIncludeStatement();
-    if (this.check('pub')) {
+    if (this.check(KEYWORD.IMPORT)) return this.parseImportStatement();
+    if (this.check(KEYWORD.INCLUDE)) return this.parseIncludeStatement();
+    if (this.check(KEYWORD.PUB)) {
       const modifierPos = this.lookahead.start;
-      this.expect('pub');
+      this.expect(KEYWORD.PUB);
       if (
-        !this.checkAny(['struct', 'union', 'fn', 'var', 'const'])
+        !this.checkAny([KEYWORD.STRUCT, KEYWORD.UNION, KEYWORD.FN, KEYWORD.VAR, KEYWORD.CONST])
       ) {
         this.raiseExpected(`'struct', 'union', 'fn', 'var' or 'const' after 'pub'`);
       }
@@ -287,11 +286,14 @@ class Parser {
       }
       return inner;
     }
-    if (this.check('struct')) return this.parseStructDeclaration();
-    if (this.check('union')) return this.parseUnionDeclaration();
-    if (this.check('fn')) return this.parseFunctionDeclaration(false);
-    if (this.check('var') || this.check('const')) {
-      return this.parseVariableDeclaration(this.lookahead.value as 'var' | 'const', false);
+    if (this.check(KEYWORD.STRUCT)) return this.parseStructDeclaration();
+    if (this.check(KEYWORD.UNION)) return this.parseUnionDeclaration();
+    if (this.check(KEYWORD.FN)) return this.parseFunctionDeclaration(false);
+    if (this.check(KEYWORD.VAR) || this.check(KEYWORD.CONST)) {
+      return this.parseVariableDeclaration(
+        this.lookahead.value as typeof KEYWORD.VAR | typeof KEYWORD.CONST,
+        false,
+      );
     }
     // Any other statement, including `let`, blocks, `if` and loops.
     return this.parseBlockLevelStatement();
@@ -299,11 +301,11 @@ class Parser {
 
   private parseImportStatement(): ImportDecl {
     const start = this.lookahead.start;
-    this.expect('import');
+    this.expect(KEYWORD.IMPORT);
     const module = this.parseString(false) as Extract<Expr, { expr: 'literal' }>;
     let alias: ImportDecl['alias'];
-    if (this.check('as')) {
-      this.expect('as');
+    if (this.check(KEYWORD.AS)) {
+      this.expect(KEYWORD.AS);
       alias = this.parseName(false)!;
     }
     this.expect(';');
@@ -317,14 +319,14 @@ class Parser {
       const name = this.parseName(true);
       if (name === null) return null;
       this.expect(':');
-      if (this.check('const')) this.expect('const');
+      if (this.check(KEYWORD.CONST)) this.expect(KEYWORD.CONST);
       const paramType = this.parseType();
       return { name, type: paramType, start: pos, end: this.lastEnd };
     };
 
     const parseVarDeclInside = (keyword: string): VarDecl => {
       const start = this.lookahead.start;
-      this.expect(keyword as 'var' | 'const');
+      this.expect(keyword as typeof KEYWORD.VAR | typeof KEYWORD.CONST);
       const inits: VarInit[] = [];
       // Declarations always need at least one name.
       const parseInitializer = (): VarInit => {
@@ -338,13 +340,18 @@ class Parser {
       inits.push(...head);
       this.expect(';');
       return {
-        decl: 'var', varKind: keyword as 'var' | 'const', inits, isPublic: false, start, end: this.lastEnd,
+        decl: 'var',
+        varKind: keyword as typeof KEYWORD.VAR | typeof KEYWORD.CONST,
+        inits,
+        isPublic: false,
+        start,
+        end: this.lastEnd,
       };
     };
 
     const parseCFunctionProto = (): FnProto => {
       const start = this.lookahead.start;
-      this.expect('fn');
+      this.expect(KEYWORD.FN);
       const name = this.parseName(false)!;
       this.expect('(');
       const params: Param[] = [];
@@ -370,15 +377,15 @@ class Parser {
     };
 
     const parseIncludeBody = (): FnProto | VarDecl | null => {
-      if (this.check('var') || this.check('const')) {
+      if (this.check(KEYWORD.VAR) || this.check(KEYWORD.CONST)) {
         return parseVarDeclInside(this.lookahead.value);
       }
-      if (this.check('fn')) return parseCFunctionProto();
+      if (this.check(KEYWORD.FN)) return parseCFunctionProto();
       return null;
     };
 
     const start = this.lookahead.start;
-    this.expect('include');
+    this.expect(KEYWORD.INCLUDE);
     const file = this.parseString(false) as Extract<Expr, { expr: 'literal' }>;
     this.expect('{');
     const protos = this.parseList(parseIncludeBody.bind(this), { what: 'C prototype' });
@@ -397,11 +404,11 @@ class Parser {
 
   private parseStructDeclaration(): StructDecl {
     const parseStructField = (): StructMember | null => {
-      const modifierPos = this.check('pub') ? this.lookahead.start : null;
-      if (modifierPos !== null) this.expect('pub');
+      const modifierPos = this.check(KEYWORD.PUB) ? this.lookahead.start : null;
+      if (modifierPos !== null) this.expect(KEYWORD.PUB);
 
       // Method
-      if (this.check('fn')) {
+      if (this.check(KEYWORD.FN)) {
         const method = this.parseFunctionDeclaration(true);
         method.isPublic = modifierPos !== null;
         if (modifierPos !== null) method.start = modifierPos;
@@ -420,7 +427,7 @@ class Parser {
     };
 
     const start = this.lookahead.start;
-    this.expect('struct');
+    this.expect(KEYWORD.STRUCT);
     const name = this.parseName(false)!;
     const generics: string[] = [];
     if (this.check('<')) {
@@ -454,10 +461,10 @@ class Parser {
 
   private parseUnionDeclaration(): UnionDecl {
     const parseUnionField = (): Field | null => {
-      const modifierPos = this.check('pub') ? this.lookahead.start : null;
-      if (modifierPos !== null) this.expect('pub');
+      const modifierPos = this.check(KEYWORD.PUB) ? this.lookahead.start : null;
+      if (modifierPos !== null) this.expect(KEYWORD.PUB);
 
-      if (this.check('fn')) {
+      if (this.check(KEYWORD.FN)) {
         const la = this.lookahead;
         this.recordError('unions cannot declare methods', la.start.line, la.start.column);
         // consume the whole method to recover
@@ -476,7 +483,7 @@ class Parser {
     };
 
     const start = this.lookahead.start;
-    this.expect('union');
+    this.expect(KEYWORD.UNION);
     const name = this.parseName(false)!;
     this.expect('{');
     const fields = this.parseList(parseUnionField.bind(this), { what: 'field' });
@@ -495,7 +502,7 @@ class Parser {
     };
 
     const start = this.lookahead.start;
-    this.expect('fn');
+    this.expect(KEYWORD.FN);
     const name = this.parseName(false)!;
     const generics: string[] = [];
     if (allowGenerics && this.check('<')) {
@@ -514,7 +521,7 @@ class Parser {
     };
   }
 
-  private parseVariableDeclaration(keyword: 'var' | 'let' | 'const', isPublic: boolean): VarDecl {
+  private parseVariableDeclaration(keyword: VariableKeyword, isPublic: boolean): VarDecl {
     const start = this.lookahead.start;
     this.expect(keyword);
 
@@ -546,18 +553,18 @@ class Parser {
 
   private parseBlockLevelStatement(): Stmt | null {
     if (this.check('{')) return this.parseBlockStatement();
-    if (this.check('let') || this.check('const')) {
-      const kw = this.lookahead.value as 'let' | 'const';
+    if (this.check(KEYWORD.LET) || this.check(KEYWORD.CONST)) {
+      const kw = this.lookahead.value as typeof KEYWORD.LET | typeof KEYWORD.CONST;
       return this.parseVariableDeclaration(kw, false);
     }
-    if (this.check('if')) return this.parseIfStatement();
-    if (this.check('switch')) return this.parseSwitchStatement();
-    if (this.check('for')) return this.parseForStatement();
-    if (this.check('while')) return this.parseWhileStatement();
-    if (this.check('do')) return this.parseDoWhileStatement();
-    if (this.check('continue')) return this.parseContinueStatement();
-    if (this.check('break')) return this.parseBreakStatement();
-    if (this.check('return')) return this.parseReturnStatement();
+    if (this.check(KEYWORD.IF)) return this.parseIfStatement();
+    if (this.check(KEYWORD.SWITCH)) return this.parseSwitchStatement();
+    if (this.check(KEYWORD.FOR)) return this.parseForStatement();
+    if (this.check(KEYWORD.WHILE)) return this.parseWhileStatement();
+    if (this.check(KEYWORD.DO)) return this.parseDoWhileStatement();
+    if (this.check(KEYWORD.CONTINUE)) return this.parseContinueStatement();
+    if (this.check(KEYWORD.BREAK)) return this.parseBreakStatement();
+    if (this.check(KEYWORD.RETURN)) return this.parseReturnStatement();
     return this.parseExpressionStatement();
   }
 
@@ -591,7 +598,7 @@ class Parser {
     };
 
     const start = this.lookahead.start;
-    this.expect('if');
+    this.expect(KEYWORD.IF);
     this.expect('(');
     const cond = this.parseExpression(false) as Expr;
     this.expect(')');
@@ -600,8 +607,8 @@ class Parser {
       this.raiseExpected('statement after if condition');
     }
     let elseBranch: Stmt | undefined;
-    if (this.check('else')) {
-      this.expect('else');
+    if (this.check(KEYWORD.ELSE)) {
+      this.expect(KEYWORD.ELSE);
       const branch = parseIfBranch.call(this);
       if (branch === null || branch === undefined) {
         this.raiseExpected('statement after else');
@@ -613,7 +620,7 @@ class Parser {
 
   private parseSwitchStatement(): SwitchStmt {
     const start = this.lookahead.start;
-    this.expect('switch');
+    this.expect(KEYWORD.SWITCH);
     this.expect('(');
     const expr = this.parseExpression(false) as Expr;
     this.expect(')');
@@ -623,9 +630,9 @@ class Parser {
     let hasDefault = false;
 
     while (this.lookahead.type !== 'eof') {
-      if (this.check('case')) {
+      if (this.check(KEYWORD.CASE)) {
         const caseStart = this.lookahead.start;
-        this.expect('case');
+        this.expect(KEYWORD.CASE);
         const caseExprs = this.parseList<Expr>(this.parseRequiredExpression.bind(this), {
           delimiter: ',',
           what: 'case expression',
@@ -633,12 +640,12 @@ class Parser {
         this.expect(':');
         const caseBody = this.parseStatementList();
         cases.push({ exprs: caseExprs, body: caseBody, start: caseStart, end: this.lastEnd });
-      } else if (this.check('default')) {
+      } else if (this.check(KEYWORD.DEFAULT)) {
         const la = this.lookahead;
         if (hasDefault) {
           this.recordError('duplicate default case', la.start.line, la.start.column);
         }
-        this.expect('default');
+        this.expect(KEYWORD.DEFAULT);
         this.expect(':');
         defaultCase = this.parseStatementList();
         hasDefault = true;
@@ -655,8 +662,8 @@ class Parser {
 
   private parseForStatement(): ForStmt {
     const parseForInit = (): VarDecl | ExprStmt | null => {
-      if (this.check('var') || this.check('let') || this.check('const')) {
-        const kw = this.lookahead.value as 'var' | 'let' | 'const';
+      if (this.check(KEYWORD.VAR) || this.check(KEYWORD.LET) || this.check(KEYWORD.CONST)) {
+        const kw = this.lookahead.value as VariableKeyword;
         return this.parseVariableDeclaration(kw, false);
       }
       const start = this.lookahead.start;
@@ -667,7 +674,7 @@ class Parser {
     };
 
     const start = this.lookahead.start;
-    this.expect('for');
+    this.expect(KEYWORD.FOR);
     this.expect('(');
     const init = parseForInit.call(this) ?? undefined;
     const cond = this.parseExpression(true) ?? undefined;
@@ -683,7 +690,7 @@ class Parser {
 
   private parseWhileStatement(): WhileStmt {
     const start = this.lookahead.start;
-    this.expect('while');
+    this.expect(KEYWORD.WHILE);
     this.expect('(');
     const cond = this.parseExpression(false) as Expr;
     this.expect(')');
@@ -696,12 +703,12 @@ class Parser {
 
   private parseDoWhileStatement(): DoWhileStmt {
     const start = this.lookahead.start;
-    this.expect('do');
+    this.expect(KEYWORD.DO);
     const body = this.parseBlockLevelStatement();
     if (body === null) {
       this.raiseExpected('statement after do');
     }
-    this.expect('while');
+    this.expect(KEYWORD.WHILE);
     this.expect('(');
     const cond = this.parseExpression(false) as Expr;
     this.expect(')');
@@ -711,21 +718,21 @@ class Parser {
 
   private parseContinueStatement(): Stmt {
     const start = this.lookahead.start;
-    this.expect('continue');
+    this.expect(KEYWORD.CONTINUE);
     this.expect(';');
     return { stmt: 'continue', start, end: this.lastEnd };
   }
 
   private parseBreakStatement(): Stmt {
     const start = this.lookahead.start;
-    this.expect('break');
+    this.expect(KEYWORD.BREAK);
     this.expect(';');
     return { stmt: 'break', start, end: this.lastEnd };
   }
 
   private parseReturnStatement(): ReturnStmt {
     const start = this.lookahead.start;
-    this.expect('return');
+    this.expect(KEYWORD.RETURN);
     const value = this.parseExpression(true) ?? undefined;
     this.expect(';');
     return { stmt: 'return', value, start, end: this.lastEnd };
@@ -791,8 +798,11 @@ class Parser {
     let literalKind: 'int' | 'float' | 'bool' | 'null' | null = null;
     if (token.type === 'int') literalKind = 'int';
     else if (token.type === 'num') literalKind = 'float';
-    else if (token.type === 'key' && (token.value === 'true' || token.value === 'false')) literalKind = 'bool';
-    else if (token.type === 'key' && token.value === 'null') literalKind = 'null';
+    else if (
+      token.type === 'key' &&
+      (token.value === KEYWORD.TRUE || token.value === KEYWORD.FALSE)
+    ) literalKind = 'bool';
+    else if (token.type === 'key' && token.value === KEYWORD.NULL) literalKind = 'null';
 
     if (literalKind === null) return null; // not an expression
     this.consume();
@@ -803,16 +813,16 @@ class Parser {
     if (this.check('(')) return this.parseParentheses();
     if (this.check('[')) return this.parseArray();
 
-    if (this.check('sizeof')) {
+    if (this.check(KEYWORD.SIZEOF)) {
       const pos = this.lookahead.start;
-      this.expect('sizeof');
+      this.expect(KEYWORD.SIZEOF);
       this.expect('(');
       const typeNode = this.parseType();
       this.expect(')');
       return { expr: 'sizeof', typeNode, start: pos, end: this.lastEnd };
     }
 
-    if (this.check('new')) return this.parseNew();
+    if (this.check(KEYWORD.NEW)) return this.parseNew();
 
     // A name directly followed by `{` starts a struct or union literal.
     if (this.lookahead.type === 'idn') {
@@ -840,7 +850,7 @@ class Parser {
 
   private parseNew(): Expr {
     const pos = this.lookahead.start;
-    this.expect('new');
+    this.expect(KEYWORD.NEW);
     const typeName = this.parseNamedType() as Extract<TypeNode, { kind: 'named' }>;
     const nameExpr: Expr = {
       expr: 'ident',
@@ -988,7 +998,7 @@ class Parser {
     if (node === null) return null;
 
     // Cast expression: `value as Type` (chains: `x as i64 as u8`).
-    while (this.lookahead.type === 'key' && this.check('as')) {
+    while (this.lookahead.type === 'key' && this.check(KEYWORD.AS)) {
       this.consume(); // 'as'
       const targetType = this.parseType();
       node = {
@@ -1103,7 +1113,7 @@ class Parser {
   // -- types ----------------------------------------------------------------
 
   private parseType(): TypeNode {
-    if (this.check('const')) this.expect('const');
+    if (this.check(KEYWORD.CONST)) this.expect(KEYWORD.CONST);
 
     if (this.check('!')) {
       const pos = this.lookahead.start;
@@ -1139,7 +1149,7 @@ class Parser {
     if (token.type === 'idn') {
       return this.parseNamedType();
     }
-    if (token.type === 'key' && TYPE_KEYWORDS.has(token.value)) {
+    if (token.type === 'key' && PRIMITIVE_TYPES.has(token.value)) {
       this.consume();
       return { kind: 'primitive', name: token.value, start: token.start, end: token.end };
     }

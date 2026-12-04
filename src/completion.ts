@@ -12,33 +12,62 @@ import {
 import { CrowPos } from './ast';
 import { PRIMITIVE_DOCS } from './builtins';
 import { buildFnSignature } from './hover';
-import { Token } from './lexer';
+import { KEYWORD, Token } from './lexer';
 import { importedModuleAnalysis } from './importedModules';
 import { DocState } from './store';
 import { typeToString } from './types';
 import { containsPos } from './analyzer';
 
-const TOP_LEVEL_KEYWORDS = ['import', 'include', 'pub', 'struct', 'union', 'fn', 'var', 'const'];
-const STATEMENT_KEYWORDS = [
-  'let', 'const', 'if', 'else', 'switch', 'case', 'default', 'for', 'while', 'do',
-  'continue', 'break', 'return', 'new', 'sizeof', 'true', 'false', 'null',
+const TOP_LEVEL_KEYWORDS: readonly string[] = [
+  KEYWORD.IMPORT, KEYWORD.INCLUDE, KEYWORD.PUB, KEYWORD.STRUCT,
+  KEYWORD.UNION, KEYWORD.FN, KEYWORD.VAR, KEYWORD.CONST,
+];
+const STATEMENT_KEYWORDS: readonly string[] = [
+  KEYWORD.LET, KEYWORD.CONST, KEYWORD.IF, KEYWORD.ELSE, KEYWORD.SWITCH,
+  KEYWORD.CASE, KEYWORD.DEFAULT, KEYWORD.FOR, KEYWORD.WHILE, KEYWORD.DO,
+  KEYWORD.CONTINUE, KEYWORD.BREAK, KEYWORD.RETURN, KEYWORD.NEW, KEYWORD.SIZEOF,
+  KEYWORD.TRUE, KEYWORD.FALSE, KEYWORD.NULL,
+];
+const TOP_LEVEL_SNIPPET_LABELS: readonly string[] = [
+  KEYWORD.FN, `${KEYWORD.PUB} ${KEYWORD.FN}`, KEYWORD.STRUCT,
+  `${KEYWORD.PUB} ${KEYWORD.STRUCT}`, KEYWORD.UNION, KEYWORD.INCLUDE,
+  KEYWORD.IMPORT, KEYWORD.VAR,
+];
+const BLOCK_LEVEL_SNIPPET_EXCLUSIONS: readonly string[] = [
+  KEYWORD.INCLUDE, KEYWORD.IMPORT, KEYWORD.VAR,
 ];
 
 const SNIPPET_ITEMS: vscode.CompletionItem[] = [
-  snippet('fn', 'fn ${1:name}(${2:a: i32}): ${3:void} {\n\t$0\n}', 'Function template'),
-  snippet('pub fn', 'pub fn ${1:name}(${2:a: i32}): ${3:void} {\n\t$0\n}', 'Public function template'),
-  snippet('struct', 'struct ${1:Name} {\n\t${2:field}: ${3:i32};\n}', 'Struct template'),
-  snippet('pub struct', 'pub struct ${1:Name} {\n\tpub ${2:field}: ${3:i32};\n}', 'Public struct template'),
-  snippet('union', 'union ${1:Name} {\n\t${2:field}: ${3:i32};\n}', 'Union template'),
-  snippet('if', 'if (${1:cond}) {\n\t$0\n}', 'if statement'),
-  snippet('ifelse', 'if (${1:cond}) {\n\t$0\n} else {\n\t\n}', 'if / else statement'),
-  snippet('for', 'for (${1:let i: i32 = 0}; ${2:i < n}; ${3:i += 1}) {\n\t$0\n}', 'for loop'),
-  snippet('while', 'while (${1:cond}) {\n\t$0\n}', 'while loop'),
-  snippet('dowhile', 'do {\n\t$0\n} while (${1:cond});', 'do-while loop'),
-  snippet('switch', 'switch (${1:value}) {\n\tcase ${2:x}:\n\t\t$0\n\tdefault:\n\t\t\n}', 'switch statement'),
-  snippet('include', 'include "${1:header.h}" {\n\tfn ${2:name}(${3:param: i32}): ${4:i32};\n}', 'C include block'),
-  snippet('import', 'import "${1:module}" as ${2:m};', 'Module import'),
-  snippet('var', 'var ${1:name}: ${2:i32} = ${3:0};', 'Variable declaration'),
+  snippet(KEYWORD.FN, `${KEYWORD.FN} \${1:name}(\${2:a: ${KEYWORD.I32}}): \${3:${KEYWORD.VOID}} {\n\t$0\n}`, 'Function template'),
+  snippet(
+    `${KEYWORD.PUB} ${KEYWORD.FN}`,
+    `${KEYWORD.PUB} ${KEYWORD.FN} \${1:name}(\${2:a: ${KEYWORD.I32}}): \${3:${KEYWORD.VOID}} {\n\t$0\n}`,
+    'Public function template',
+  ),
+  snippet(KEYWORD.STRUCT, `${KEYWORD.STRUCT} \${1:Name} {\n\t\${2:field}: \${3:${KEYWORD.I32}};\n}`, 'Struct template'),
+  snippet(
+    `${KEYWORD.PUB} ${KEYWORD.STRUCT}`,
+    `${KEYWORD.PUB} ${KEYWORD.STRUCT} \${1:Name} {\n\t${KEYWORD.PUB} \${2:field}: \${3:${KEYWORD.I32}};\n}`,
+    'Public struct template',
+  ),
+  snippet(KEYWORD.UNION, `${KEYWORD.UNION} \${1:Name} {\n\t\${2:field}: \${3:${KEYWORD.I32}};\n}`, 'Union template'),
+  snippet(KEYWORD.IF, `${KEYWORD.IF} (\${1:cond}) {\n\t$0\n}`, 'if statement'),
+  snippet('ifelse', `${KEYWORD.IF} (\${1:cond}) {\n\t$0\n} ${KEYWORD.ELSE} {\n\t\n}`, 'if / else statement'),
+  snippet(KEYWORD.FOR, `${KEYWORD.FOR} (\${1:${KEYWORD.LET} i: ${KEYWORD.I32} = 0}; \${2:i < n}; \${3:i += 1}) {\n\t$0\n}`, 'for loop'),
+  snippet(KEYWORD.WHILE, `${KEYWORD.WHILE} (\${1:cond}) {\n\t$0\n}`, 'while loop'),
+  snippet('dowhile', `${KEYWORD.DO} {\n\t$0\n} ${KEYWORD.WHILE} (\${1:cond});`, 'do-while loop'),
+  snippet(
+    KEYWORD.SWITCH,
+    `${KEYWORD.SWITCH} (\${1:value}) {\n\t${KEYWORD.CASE} \${2:x}:\n\t\t$0\n\t${KEYWORD.DEFAULT}:\n\t\t\n}`,
+    'switch statement',
+  ),
+  snippet(
+    KEYWORD.INCLUDE,
+    `${KEYWORD.INCLUDE} "\${1:header.h}" {\n\t${KEYWORD.FN} \${2:name}(\${3:param: ${KEYWORD.I32}}): \${4:${KEYWORD.I32}};\n}`,
+    'C include block',
+  ),
+  snippet(KEYWORD.IMPORT, `${KEYWORD.IMPORT} "\${1:module}" ${KEYWORD.AS} \${2:m};`, 'Module import'),
+  snippet(KEYWORD.VAR, `${KEYWORD.VAR} \${1:name}: \${2:${KEYWORD.I32}} = \${3:0};`, 'Variable declaration'),
 ];
 
 function snippet(label: string, body: string, detail: string): vscode.CompletionItem {
@@ -183,7 +212,11 @@ export function completionsAt(
   if (contextToken) {
     if (
       (contextToken.type === 'sym' && (contextToken.value === ':' || contextToken.value === '*' || contextToken.value === '<' || contextToken.value === '[')) ||
-      (contextToken.type === 'key' && (contextToken.value === 'new' || contextToken.value === 'case' || contextToken.value === 'as'))
+      (contextToken.type === 'key' && (
+        contextToken.value === KEYWORD.NEW ||
+        contextToken.value === KEYWORD.CASE ||
+        contextToken.value === KEYWORD.AS
+      ))
     ) {
       if (contextToken.value !== ':' || !inTernaryOrBranchContext(tokens, idx)) {
         return typeCompletions(analysis, model !== undefined && insideFunctionBody(analysis, pos));
@@ -199,11 +232,11 @@ export function completionsAt(
 
   for (const s of SNIPPET_ITEMS) {
     if (isTopLevel) {
-      if (['fn', 'pub fn', 'struct', 'pub struct', 'union', 'include', 'import', 'var'].includes(s.label.toString())) {
+      if (TOP_LEVEL_SNIPPET_LABELS.includes(s.label.toString())) {
         items.push(s);
       }
     } else {
-      if (!['include', 'import', 'var'].includes(s.label.toString())) {
+      if (!BLOCK_LEVEL_SNIPPET_EXCLUSIONS.includes(s.label.toString())) {
         items.push(s);
       }
     }
@@ -278,7 +311,7 @@ function typeCompletions(analysis: Analysis, _inFunction: boolean): vscode.Compl
   for (const p of PRIMITIVE_COMPLETIONS) items.push(cloneItem(p));
   for (const [, s] of analysis.structs) items.push(structCompletion(s));
   for (const [, u] of analysis.unions) items.push(structCompletion(u));
-  const constItem = new vscode.CompletionItem('const', vscode.CompletionItemKind.Keyword);
+  const constItem = new vscode.CompletionItem(KEYWORD.CONST, vscode.CompletionItemKind.Keyword);
   items.push(constItem);
   return items;
 }

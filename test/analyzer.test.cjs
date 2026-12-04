@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const { analyze } = require('../out/analyzer');
+const { KEYWORD, tokenize } = require('../out/lexer');
 const { parseCrow } = require('../out/parser');
 
 function semanticDiagnostics(source) {
@@ -14,6 +15,12 @@ function semanticDiagnostics(source) {
     200,
   ).diagnostics.filter((diagnostic) => diagnostic.source === 'crow-check');
 }
+
+test('all declared keywords are tokenized as keywords', () => {
+  for (const keyword of Object.values(KEYWORD)) {
+    assert.equal(tokenize(keyword).tokens[0].type, 'key', keyword);
+  }
+});
 
 test('private struct members are available through self in their own methods', () => {
   const diagnostics = semanticDiagnostics(`struct Item {

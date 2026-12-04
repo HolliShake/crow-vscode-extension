@@ -16,17 +16,58 @@ export interface Token {
 }
 
 // compiler/keyword.py
-export const KEYWORDS: ReadonlySet<string> = new Set([
-  'initializer', 'dynamic', 'include', 'import', 'as', 'struct', 'union', 'fn', 'pub',
-  'var', 'let', 'const', 'if', 'else', 'switch', 'case', 'default', 'for', 'while',
-  'do', 'continue', 'break', 'return', 'true', 'false', 'null', 'new', 'sizeof',
-  'i8', 'i16', 'i32', 'i64', 'u8', 'u16', 'u32', 'u64', 'usize',
-  'f32', 'f64', 'bool', 'char', 'str', 'void',
-]);
+export const KEYWORD = {
+  INITIALIZER: 'initializer',
+  DYNAMIC: 'dynamic',
+  INCLUDE: 'include',
+  IMPORT: 'import',
+  AS: 'as',
+  STRUCT: 'struct',
+  UNION: 'union',
+  FN: 'fn',
+  PUB: 'pub',
+  VAR: 'var',
+  LET: 'let',
+  CONST: 'const',
+  IF: 'if',
+  ELSE: 'else',
+  SWITCH: 'switch',
+  CASE: 'case',
+  DEFAULT: 'default',
+  FOR: 'for',
+  WHILE: 'while',
+  DO: 'do',
+  CONTINUE: 'continue',
+  BREAK: 'break',
+  RETURN: 'return',
+  TRUE: 'true',
+  FALSE: 'false',
+  NULL: 'null',
+  NEW: 'new',
+  SIZEOF: 'sizeof',
+  I8: 'i8',
+  I16: 'i16',
+  I32: 'i32',
+  I64: 'i64',
+  U8: 'u8',
+  U16: 'u16',
+  U32: 'u32',
+  U64: 'u64',
+  USIZE: 'usize',
+  F32: 'f32',
+  F64: 'f64',
+  BOOL: 'bool',
+  CHAR: 'char',
+  STR: 'str',
+  VOID: 'void',
+} as const;
+
+export const KEYWORDS: ReadonlySet<string> = new Set(Object.values(KEYWORD));
 
 export const PRIMITIVE_TYPES: ReadonlySet<string> = new Set([
-  'i8', 'i16', 'i32', 'i64', 'u8', 'u16', 'u32', 'u64', 'usize',
-  'f32', 'f64', 'bool', 'char', 'str', 'void',
+  KEYWORD.I8, KEYWORD.I16, KEYWORD.I32, KEYWORD.I64,
+  KEYWORD.U8, KEYWORD.U16, KEYWORD.U32, KEYWORD.U64, KEYWORD.USIZE,
+  KEYWORD.F32, KEYWORD.F64, KEYWORD.BOOL, KEYWORD.CHAR, KEYWORD.STR, KEYWORD.VOID,
 ]);
 
 // Longest operators first so that maximal munch works. (parser.py _OPERATORS)
